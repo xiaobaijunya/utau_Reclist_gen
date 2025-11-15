@@ -77,6 +77,7 @@ def cvvc_presamp_read(data, presamps_path):
     data.CVend = list(data.CV)
     # CVend不生成VR
     for cv_v_item in data.CV_V:
+        print(cv_v_item,end=',')
         if cv_v_item in data.CVend:
             data.CVend.remove(cv_v_item)
     data.VR = list(data.V)
@@ -154,11 +155,11 @@ def Reclist(data, length):
     start = '0'
     #只保证生成完整的VC
     if start == 'test':
-        data.CVsta = []
-        data.CVend = []
+        # data.CVsta = []
+        # data.CVend = []
         # data.CV = []
         # data.VC = []
-        # data.VV = []
+        data.VV = []
 
     print('VC列表：')
     while len(data.VC)+len(data.VV) !=0:
@@ -375,9 +376,9 @@ def Reclist(data, length):
                 row.append(data.CVend[0])
                 data.CVend.remove(data.CVend[0])
                 cont += 1
-            else:
-                row.append(CV)
-                cont += 1
+            # else:
+            #     row.append(CV)
+            #     cont += 1
             if len(data.CV) > 0 and len(row) < length:
                 row.append('R')
                 row.append('R')
@@ -385,6 +386,23 @@ def Reclist(data, length):
                 row.append('R')
                 # row.append('R')
         print(row)
+        while row[-1] == "R":
+            row.pop()  # 删除最后一个元素
+        if len(row) > length:
+            # 找到包含 'R' 的元素的索引
+            r_index = next((i for i, elem in enumerate(row) if 'R' in elem), -1)
+            if r_index != -1:  # 确保存在包含 'R' 的元素
+                part1 = row[:r_index + 1]  # 包含 'R' 的前半部分
+                part2 = row[r_index + 1:]  # 后半部分
+                while part1[-1] == "R":
+                    part1.pop()  # 删除最后一个元素
+                while part2[-1] == "R":
+                    part2.pop()  # 删除最后一个元素
+                while part2[0] == "R":
+                    part2.pop(0)  # 删除最后一个元素
+                data.CV_add_reclist.append(part1)
+                data.CV_add_reclist.append(part2)
+                continue
         data.CV_add_reclist.append(row)
     print(len(data.CV_add_reclist), data.CV_add_reclist)
     print(len(data.CV_reclist)+len(data.VC_reclist)+len(data.CV_add_reclist))
@@ -442,7 +460,7 @@ if __name__ == "__main__":
     data = CVVCData()
     # cvvc_presamp_read(data,'仿vocaloid_presamp.ini')
     cvvc_presamp_read(data,'risku优化版presamp.ini')
-    length = 8
+    length = 6
     Reclist(data,length)
     with open('Reclist.txt', 'w',encoding='utf-8') as file:
         for reclist in data.CV_reclist:
