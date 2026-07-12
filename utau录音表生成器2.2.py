@@ -559,11 +559,14 @@ def Rec_oto(data,reclist):
             else:
                 oto.append(f'{rec}.wav={phone[i]},{i},{i},{i},{i},{i}')
         for i in range(0,len(phone)-1) :
-            if phone[i] == 'R':
-                continue
-            elif phone[i+1] == 'R':
+            if i==0 or (phone[i] == 'R' and i !=len(phone)-1):
+                oto.append(f'{rec}.wav=- {data.C2_dict[phone[i]]},{i}00,{i}00,{i}00,{i}00,{i}00')
+            elif i == len(phone) - 1 or phone[i + 1] == 'R':
                 oto.append(f'{rec}.wav={data.V2_dict[phone[i]]} R,{i}00,{i}00,{i}00,{i}00,{i}00')
             else:
+                oto.append(f'{rec}.wav={data.V2_dict[phone[i]]} {data.C2_dict[phone[i+1]]},{i}00,{i}00,{i}00,{i}00,{i}00')
+        for i in range(0,len(phone)-1) :
+            if phone[i] != 'R':
                 oto.append(f'{rec}.wav={data.V2_dict[phone[i]]} {data.C2_dict[phone[i+1]]},{i}00,{i}00,{i}00,{i}00,{i}00')
     # print(oto,len(oto))
     for oto1 in oto:
@@ -584,7 +587,7 @@ if __name__ == "__main__":
     data = CVVCData()
     # cvvc_presamp_read(data,'仿vocaloid_presamp.ini')
     cvvc_presamp_read(data,'risku简化版presamp.ini')
-    length = 8
+    length = 6
     Reclist(data,length)
     with open('Reclist.txt', 'w',encoding='utf-8') as file:
         for reclist in data.CV_reclist:
