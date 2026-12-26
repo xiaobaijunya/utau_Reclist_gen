@@ -1,0 +1,341 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from generate_reclist import main as cli_main
+from reclist_optimizer import (
+    GenerationConfig,
+    build_oto_entries,
+    generate_reclist,
+    load_presamp,
+    parse_presamp,
+    scan_coverage,
+)
+from reclist_optimizer.solver import ordered_tokens_for, read_base_reclist
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SIMPLIFIED = ROOT / "risku简化版presamp.ini"
+OPTIMIZED = ROOT / "risku优化版presamp.ini"
+
+
+class PresampTests(unittest.TestCase):
+    def test_simplified_model(self):
+        m = load_presamp(SIMPLIFIED)
+        self.assertEqual(len(m.vowels), 23)
+        self.assertEqual(len(m.actual_groups), 19)
+        self.assertEqual(len(m.tokens), 405)
+        self.assertEqual(len(m.classes), 19)
+        self.assertEqual(len(m.pure_tokens), 12)
+        self.assertIn("VV", m.actual_groups)
+        self.assertTrue(m.vv_fallback_added)
+        self.assertEqual(m.onset_of["a"], "VV")
+        self.assertEqual(sum(len(m.groups[c]) for c in m.classes), 405)
+        self.assertEqual(set(m.token_vowel), set(m.tokens))
+        self.assertTrue(all(m.onset_of[t] in m.classes for t in m.tokens))
+        self.assertIn("VV=a,ai,an,ang,ao,e,ei,en,er,o,ong,ou=0", m.effective_text)
+        self.assertEqual(parse_presamp(m.effective_text).pure_tokens, m.pure_tokens)
+        pairwise = parse_presamp(m.effective_text, generate_vv=True)
+        self.assertEqual(pairwise.pure_tokens, m.pure_tokens)
+        self.assertNotIn("VV", pairwise.classes)
+        self.assertFalse(
+            any(line.strip().startswith("VV=") for line in pairwise.effective_text.splitlines())
+        )
+
+    def test_optimized_model(self):
+        m = load_presamp(OPTIMIZED)
+        self.assertEqual(len(m.tokens), 406)
+        self.assertEqual(len(m.classes), 34)
+        self.assertEqual(len(m.pure_tokens), 13)
+        self.assertIn("eng", m.pure_tokens)
+        self.assertEqual(len(m.actual_groups), 34)
+        self.assertTrue(m.vv_fallback_added)
+        self.assertEqual(m.onset_of["eng"], "VV")
+        self.assertEqual(sum(len(m.groups[c]) for c in m.classes), 406)
+
+    def test_pairwise_vv_model_does_not_use_fallback_group(self):
+        for path, expected_tokens, expected_pure in (
+            (SIMPLIFIED, 405, 12),
+            (OPTIMIZED, 406, 13),
+        ):
+            m = load_presamp(path, generate_vv=True)
+            self.assertEqual(len(m.tokens), expected_tokens)
+            self.assertEqual(len(m.pure_tokens), expected_pure)
+            self.assertTrue(m.generate_vv)
+            self.assertFalse(m.vv_fallback_added)
+            self.assertNotIn("VV", m.classes)
+            self.assertNotIn("VV", m.actual_groups)
+            for token in m.pure_tokens:
+                self.assertEqual(m.onset_of[token], token)
+                self.assertIn(token, m.classes)
+            self.assertFalse(
+                any(
+                    line.strip().upper().startswith("VV=")
+                    for line in m.effective_text.splitlines()
+                )
+            )
+
+    def test_parse_rejects_bad_input(self):
+        with self.assertRaises(ValueError):
+            parse_presamp("[VOWEL]\na=a\n[CONSONANT]\nb=ba=1\n")
+
+
+class CoverageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = parse_presamp(
+            "\n".join(
+                [
+                    "[VOWEL]",
+                    "a=a=a,ba=100",
+                    "i=i=i,bi=100",
+                    "[CONSONANT]",
+                    "b=ba,bi=0",
+                ]
+            )
+        )
+
+    def test_rows_with_and_without_r(self):
+        rows = [
+            ["a", "ba", "bi", "a", "R", "i", "bi"],
+            ["a", "ba", "i", "R"],
+            ["ba", "a"],
+        ]
+        cov = scan_coverage(rows, self.model)
+        self.assertEqual(cov.start_cv, {"a", "i", "ba"})
+        self.assertEqual(cov.plain_cv, {"ba", "bi"})
+        self.assertEqual(cov.end_cv, {"bi", "i", "a"})
+        self.assertEqual(cov.start_c, {"b", "VV"})
+        self.assertEqual(
+            cov.transitions,
+            {("a", "b"), ("i", "VV"), ("i", "b"), ("a", "VV")},
+        )
+        self.assertEqual(cov.vr, {"a", "i"})
+
+        aliases = [alias for _filename, alias, _values in build_oto_entries(rows, self.model)]
+        self.assertIn("a R", aliases)
+        self.assertIn("i R", aliases)
+        self.assertIn("- VV", aliases)
+        self.assertIn("a VV", aliases)
+        self.assertNotIn("R", aliases)
+        self.assertNotIn("R_R", aliases)
+        self.assertNotIn("- R", aliases)
+        self.assertEqual(len(aliases), len(set(aliases)))
+
+        # A normal row needs no explicit R: both ends are implicit rest blanks.
+        implicit = scan_coverage([["ba", "a"]], self.model)
+        self.assertEqual(implicit.start_cv, {"ba"})
+        self.assertEqual(implicit.end_cv, {"a"})
+        self.assertEqual(implicit.vr, {"a"})
+        implicit_aliases = [
+            alias for _filename, alias, _values in build_oto_entries([["ba", "a"]], self.model)
+        ]
+        self.assertIn("a R", implicit_aliases)
+        self.assertIn("a_R", implicit_aliases)
+
+
+class SolverTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.simplified = load_presamp(SIMPLIFIED)
+        cls.optimized = load_presamp(OPTIMIZED)
+
+    def _assert_core(self, model, result, allow_multi_r=False):
+        cov = result.coverage
+        self.assertEqual(cov.plain_cv, set(model.tokens))
+        self.assertEqual(
+            cov.transitions,
+            {(v, g) for v in model.vowels for g in model.classes},
+        )
+        self.assertEqual(cov.start_c, set(model.actual_groups))
+        self.assertTrue(set(model.pure_tokens) <= cov.start_cv)
+        self.assertEqual(cov.vr, set(model.vowels))
+        for row in result.rows:
+            self.assertLessEqual(len(row), result.report["length"])
+            self.assertTrue(row)
+            self.assertNotEqual(row[0], "R")
+            self.assertNotEqual(row[-1], "R")
+            if not allow_multi_r:
+                # Core rows are pure normal sequences; the VR coverage comes
+                # from the implicit end boundary, never a written trailing _R.
+                self.assertEqual(row.count("R"), 0)
+
+    def test_simplified_core_beats_legacy_and_is_complete(self):
+        result = generate_reclist(
+            self.simplified, GenerationConfig(length=8, restarts=4)
+        )
+        self._assert_core(self.simplified, result)
+        self.assertLess(result.report["total_rows"], 174)
+        self.assertEqual(result.report["optional_boundary_rows"], 0)
+        self.assertEqual(result.generated_row_count, result.report["total_rows"])
+        entries = build_oto_entries(result.rows, self.simplified)
+        self.assertEqual(len(entries), len({alias for _, alias, _ in entries}))
+        self.assertGreaterEqual(len({alias for _, alias, _ in entries if alias.endswith(" R")}), 23)
+        aliases = {alias for _, alias, _ in entries}
+        for token in self.simplified.pure_tokens:
+            self.assertIn("- " + token, aliases)
+        self.assertIn("a VV", aliases)
+        self.assertNotIn("a ai", aliases)
+        self.assertEqual(result.report["vv_mode"], "fallback_group")
+        self.assertTrue(result.report["vv_fallback_group_added"])
+
+    def test_pairwise_vv_mode_generates_specific_pairs_and_pure_starts(self):
+        model = load_presamp(SIMPLIFIED, generate_vv=True)
+        result = generate_reclist(
+            model, GenerationConfig(length=8, restarts=4)
+        )
+        self._assert_core(model, result)
+        aliases = {alias for _, alias, _ in build_oto_entries(result.rows, model)}
+        for token in model.pure_tokens:
+            self.assertIn("- " + token, aliases)
+        self.assertIn("a ai", aliases)
+        self.assertIn("an ang", aliases)
+        self.assertNotIn("a VV", aliases)
+        self.assertEqual(result.report["vv_mode"], "pairwise")
+        self.assertFalse(result.report["vv_fallback_group_added"])
+        no_vv = generate_reclist(
+            load_presamp(SIMPLIFIED), GenerationConfig(length=8, restarts=4)
+        )
+        self.assertGreater(result.report["total_rows"], no_vv.report["total_rows"])
+
+    def test_vowel_order_prefix_then_random_supplement(self):
+        model = load_presamp(SIMPLIFIED)
+        ordered = ordered_tokens_for(model, "vowel")
+        self.assertEqual(ordered, list(model.tokens))
+        self.assertEqual(ordered[:3], ["a", "ba", "pa"])
+        result = generate_reclist(
+            model, GenerationConfig(length=8, restarts=3, order="vowel")
+        )
+        self._assert_core(model, result)
+        self.assertEqual(result.report["order"], "vowel")
+        prefix_row_count = (len(ordered) + 7) // 8
+        prefix_rows = result.rows[:prefix_row_count]
+        self.assertTrue(all(len(row) == 8 for row in prefix_rows))
+        flattened = [token for row in prefix_rows for token in row]
+        self.assertEqual(flattened[:len(ordered)], ordered)
+        self.assertGreaterEqual(len(result.rows), prefix_row_count)
+
+    def test_consonant_order_uses_consonant_section_not_pure_vowels(self):
+        model = load_presamp(SIMPLIFIED)
+        ordered = ordered_tokens_for(model, "consonant")
+        self.assertEqual(ordered[:3], ["zha", "zhang", "zhao"])
+        self.assertTrue(set(model.pure_tokens).isdisjoint(ordered))
+        result = generate_reclist(
+            model, GenerationConfig(length=8, restarts=2, order="consonant")
+        )
+        self._assert_core(model, result)
+        self.assertEqual(result.report["order"], "consonant")
+        self.assertEqual(result.rows[0], ordered[:8])
+
+    def test_optimized_core_beats_legacy_and_is_complete(self):
+        result = generate_reclist(
+            self.optimized, GenerationConfig(length=8, restarts=4)
+        )
+        self._assert_core(self.optimized, result)
+        self.assertLess(result.report["total_rows"], 145)
+
+    def test_optional_boundary_coverage(self):
+        result = generate_reclist(
+            self.simplified,
+            GenerationConfig(
+                length=8, restarts=4, cover_start_cv=True, cover_end_cv=True
+            ),
+        )
+        self._assert_core(self.simplified, result, allow_multi_r=True)
+        self.assertEqual(result.coverage.start_cv, set(self.simplified.tokens))
+        end_targets = set(self.simplified.tokens) - set(self.simplified.pure_tokens)
+        self.assertTrue(end_targets <= result.coverage.end_cv)
+        self.assertGreater(result.report["optional_boundary_rows"], 0)
+
+    def test_optional_start_only_and_end_only(self):
+        start_only = generate_reclist(
+            self.simplified,
+            GenerationConfig(length=8, restarts=4, cover_start_cv=True),
+        )
+        self.assertEqual(start_only.coverage.start_cv, set(self.simplified.tokens))
+        end_only = generate_reclist(
+            self.simplified,
+            GenerationConfig(length=8, restarts=4, cover_end_cv=True),
+        )
+        end_targets = set(self.simplified.tokens) - set(self.simplified.pure_tokens)
+        self.assertTrue(end_targets <= end_only.coverage.end_cv)
+
+    def test_base_rows_are_preserved_and_not_duplicated(self):
+        first = generate_reclist(
+            self.simplified, GenerationConfig(length=8, restarts=4)
+        )
+        base = first.rows[:10]
+        second = generate_reclist(
+            self.simplified,
+            GenerationConfig(length=8, restarts=4),
+            base_rows=base,
+        )
+        self.assertEqual(second.rows[:10], base)
+        self.assertEqual(second.base_row_count, 10)
+        self._assert_core(self.simplified, second)
+        self.assertLessEqual(second.report["total_rows"], first.report["total_rows"] + 2)
+
+        complete = generate_reclist(
+            self.simplified,
+            GenerationConfig(length=8, restarts=1),
+            base_rows=first.rows,
+        )
+        self.assertEqual(complete.rows, first.rows)
+        self.assertEqual(complete.generated_row_count, 0)
+
+    def test_base_reader_validates_tokens(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
+            path = Path(tmp) / "base.txt"
+            path.write_text("_a_ba\n\n_bi_unknown\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_base_reclist(path, self.simplified)
+            path.write_text("_a_ba_R\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_base_reclist(path, self.simplified)
+            path.write_text("_R_a_ba\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_base_reclist(path, self.simplified)
+
+    def test_lengths_other_than_eight(self):
+        for length in (6, 9):
+            result = generate_reclist(
+                self.simplified,
+                GenerationConfig(length=length, restarts=3),
+            )
+            self._assert_core(self.simplified, result)
+
+    def test_cli_writes_outputs_and_report(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
+            out = Path(tmp) / "out"
+            code = cli_main(
+                [
+                    "--preset",
+                    "simplified",
+                    "--length",
+                    "8",
+                    "--restarts",
+                    "3",
+                    "--output-dir",
+                    str(out),
+                    "--quiet",
+                ]
+            )
+            self.assertEqual(code, 0)
+            lines = (out / "Reclist.txt").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(lines)
+            self.assertTrue(all(line.startswith("_") for line in lines))
+            report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["total_rows"], len(lines))
+            self.assertEqual(report["coverage"]["plain_cv"], 405)
+            self.assertEqual(report["coverage"]["transitions_vc_vv"], 437)
+            self.assertEqual(report["coverage"]["pure_starts"], 12)
+            self.assertEqual(report["coverage"]["vr"], 23)
+            self.assertEqual(report["oto_entries"], len((out / "oto.ini").read_text(encoding="utf-8").splitlines()))
+            effective = (out / "presamp_effective.ini").read_text(encoding="utf-8")
+            self.assertIn("VV=a,ai,an,ang,ao,e,ei,en,er,o,ong,ou=0", effective)
+            self.assertEqual(report["vv_mode"], "fallback_group")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,187 @@
+# UTAU Reclist Generator
+
+用于生成中文 CVVC 的 `Reclist.txt` 与 `oto.ini`。当前 `main` 分支提供两条路径：
+
+- **普通生成**：纯标准库的高效启发式，适合日常和批量生成。
+- **全局最优**：HiGHS MILP 路径，返回可行录音表、严格对偶下界，以及是否已证明全局最优。
+
+旧的 2.x 版本保存在 `1.0` 分支。
+
+## 环境与安装
+
+要求 Python 3.10+。
+
+普通生成不需要安装任何第三方库：
+
+```powershell
+git clone https://github.com/xiaobaijunya/utau_Reclist_gen.git
+cd utau_Reclist_gen
+python -X utf8 generate_reclist.py --output-dir output/simplified_8
+```
+
+全局最优路径需要 HiGHS：
+
+```powershell
+python -m pip install -r requirements-optimal.txt
+```
+
+程序会优先使用项目内 `_vendor`（如果存在），否则使用已安装的 `highspy`。
+
+## 普通生成
+
+```powershell
+# 简化版，默认：不生成逐对 VV，使用 VV 兜底组，每行 8 槽位
+python -X utf8 generate_reclist.py --output-dir output/simplified_8
+
+# 优化版
+python -X utf8 generate_reclist.py --preset optimized --output-dir output/optimized_8
+
+# 生成逐对 VV（如 a ai）
+python -X utf8 generate_reclist.py --vv --output-dir output/simplified_8_vv
+
+# 先按 [VOWEL] 原始顺序整行排列，再用随机补充
+python -X utf8 generate_reclist.py --order vowel --output-dir output/simplified_vowel
+
+# 按 [CONSONANT] 顺序
+python -X utf8 generate_reclist.py --order consonant --output-dir output/simplified_consonant
+
+# 基于已有基础表补缺
+python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/from_base
+```
+
+### 全部参数
+
+```text
+--preset {simplified,optimized}  使用内置 presamp 配置，默认 simplified
+--presamp PATH                   使用自定义 presamp.ini，默认不指定；与 --preset 二选一
+--vv / --no-vv                   是否生成逐对 VV（如 a ai）；默认 --no-vv，不生成并加入 VV 兜底组
+--length N                       每行槽位数，至少为 3；推荐 6 或 8，默认 8
+--base PATH                      可选基础录音表，原样保留并只补缺失项，默认不指定
+--output-dir PATH                输出目录，默认项目内 output
+--order MODE                     random 乱序 / vowel 按 [VOWEL] 顺序 / consonant 按 [CONSONANT] 顺序，默认 random
+--cover-start-cv                 可选：补齐全部 -CV 开头别名，默认关闭
+--cover-end-cv                   可选：补齐全部非纯元音的 CV_R 结尾别名，默认关闭
+--restarts N                     独立启发式尝试次数，默认 24
+--seed N                         固定随机种子，默认 20261226
+--quiet                          只输出错误信息，默认关闭
+-h, --help                       查看帮助
+```
+
+### 覆盖规则
+
+- 默认核心覆盖包括：全部普通 CV、全部必需 VC/VV、全部 `-C` 起始辅音、全部 VR。
+- **VV token** 是只在 `[VOWEL]` 出现、不在真实 `[CONSONANT]` 组出现的纯元音。
+- 所有纯元音的 `-V` 开头（如 `- a`、`- ai`）始终是核心必保项，不会因为关闭逐对 VV 而省略。
+- 默认 `--no-vv` 不生成 `a ai` 这类逐对衔接，而是生成 `V VV` 兜底，并输出带
+  `VV=纯元音列表=0` 的 `presamp_effective.ini`。
+- `--vv` 生成逐对 `V token`，并从有效 presamp 副本中移除 `VV=` 兜底行。
+- 行首和行尾默认就是 R/空白边界，不需要也不应显式写边界 `_R`；VR 由行尾隐式 R 生成。
+- 可选边界补行只在需要时使用行内 `R` 分隔片段，仍不以 `R` 开头或结尾。
+
+### 顺序模式
+
+- `vowel`：先严格按 `[VOWEL]` 段的原始音素顺序整行排列，从该段第一个拼音开始；所有目标音素排完后，才进入随机补充阶段。
+- `consonant`：先按 `[CONSONANT]` 段真实辅音组的顺序排列，然后随机补充。
+- `random`：不固定前缀，直接随机补充。
+
+## 全局最优（HiGHS MILP）
+
+```powershell
+python -X utf8 generate_global_opt.py `
+  --preset simplified --length 3 --vv --order random `
+  --time-limit 60 --threads 8 --output-dir output/global_l3_vv
+```
+
+全局路径沿用普通路径的预设、VV、长度、顺序等参数，但当前只支持：
+
+- 核心覆盖；
+- 无基础表；
+- 无可选边界补行；
+- 无显式 R 的完整核心行；
+- 顺序模式的前缀行固定不优化。
+
+额外参数：
+
+```text
+--time-limit N      MILP 时间上限（秒），默认 120
+--threads N         HiGHS CPU 线程数，默认 8
+--milp-output       显示 HiGHS 求解日志，默认关闭
+```
+
+输出 `report.json` 中：
+
+- `proven_optimal: true` 表示 HiGHS 返回 `kOptimal`，且可行行数等于严格对偶下界，即已证明全局最优；
+- `false` 表示只得到可行方案和严格下界，仍有未闭合差距；
+- `normal_rows`、`total_rows`、`rows_saved` 分别表示普通算法行数、本次 MILP 可行行数、节省行数；
+- `total_dual_row_bound` 是不能突破的行数下界。
+
+### 已证明全局最优的实测
+
+以下均为 random 乱序、核心覆盖下，普通算法与 HiGHS 最优解：
+
+| 配置 | 普通算法 | 全局最优 | 节省 | HiGHS 耗时 |
+|---|---:|---:|---:|---:|
+| 简化版 3 字 novv | 415 | **405** | 10 | 4.57s |
+| 简化版 3 字 vv | 537 | **433** | 104 | 5.72s |
+| 优化版 3 字 novv | 457 | **406** | 51 | 5.40s |
+| 优化版 3 字 vv | 591 | **529** | 62 | 21.45s |
+| 简化版 4 字 novv | 213 | **203** | 10 | 27.87s |
+
+8 字长表示例（简化版 8 字 novv random）：普通算法 80 行，120 秒 HiGHS 得到 79 行可行解、严格下界 76 行，尚未证明最优；16 线程 240 秒仍未闭合差距。
+
+## 批量生成与利用率
+
+```powershell
+python -X utf8 generate_suite.py --output-dir 录音表全集 --orders random vowel
+```
+
+默认批量生成会先检查两个内置 presamp，再生成简化版/优化版的 3～10 字、`vv`/`novv` 核心表，并写出 `录音表统计.md`、`录音表统计.json`。`--orders` 默认只生成 `random`；可加 `vowel` 或 `consonant`。
+
+利用率为：
+
+```text
+每行理论容量 = 2L - 1（L 为每行槽位数，含 1 条 -CV、其余 CV/CV_R、L-1 条 VC/VV）
+理论容量 = 行数 × (2L - 1)
+实际计入 = oto 唯一别名总数 - 唯一 -C 条数 - 唯一 V R 条数
+利用率 = 实际计入 ÷ 理论容量 × 100%
+```
+
+批量脚本参数：
+
+```text
+--output-dir PATH       产物根目录，默认项目内 录音表全集
+--lengths N [...]       字数列表，默认 3 4 5 6 7 8 9 10
+--modes MODE [...]      vv / novv，默认 vv novv
+--orders MODE [...]     random / vowel / consonant，默认 random
+--presets KEY [...]     simplified / optimized，默认两者
+--restarts N            每个配置搜索次数，默认 24
+--seed N                随机种子，默认 20261226
+--quiet                 不打印逐项进度
+```
+
+## 输出文件
+
+| 文件 | 内容 |
+|---|---|
+| `Reclist.txt` | 每行一个 WAV 名，下划线分隔音素 |
+| `oto.ini` | 对应的唯一别名和占位参数；数值仍需用自动/手工标记工具调整 |
+| `presamp_effective.ini` | 当前 VV 模式对应的有效 presamp：兜底模式插入 `VV=...=0`，逐对 VV 模式移除它 |
+| `report.json` | 行数、覆盖、利用率、VV/顺序模式、搜索信息；全局路径另含上下界与最优证明标记 |
+
+## presamp 检查器
+
+双击 `检查presamp.bat`，或运行：
+
+```powershell
+python -X utf8 check_presamp.py
+```
+
+输入 presamp 路径（可拖入文件）后，会检查 `[VOWEL]`、`[CONSONANT]` 是否能正确读取，列出仅单边出现的音素、两段中的重复音素及出现行号/位置。拼音清单用英文逗号紧接输出，不留空格。
+
+## 测试
+
+```powershell
+python -B -m unittest discover -s tests -v
+```
+
+普通测试使用标准库；运行 `tests/test_global_opt.py` 前需安装 `requirements-optimal.txt`。
