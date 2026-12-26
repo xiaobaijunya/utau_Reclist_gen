@@ -27,6 +27,55 @@ python -m pip install -r requirements-optimal.txt
 
 程序会优先使用项目内 `_vendor`（如果存在），否则使用已安装的 `highspy`。
 
+## 按文本配置一键生成（推荐）
+
+直接双击 `按配置生成.bat`。它默认读取同目录的 `生成配置.txt`；也可以在提示时输入/拖入
+另一个配置文件，或把配置文件拖到批处理图标上。配置文本使用 UTF-8，支持 `#` 或 `;`
+开头的注释，键名支持中文或英文。
+
+默认配置内容示例：
+
+```ini
+[生成配置]
+预设 = simplified
+字数 = 8
+VV模式 = novv
+排列顺序 = random
+算法 = normal
+搜索次数 = 24
+随机种子 = 20261226
+补齐开头CV = false
+补齐结尾CVR = false
+时间上限 = 120
+线程数 = 8
+显示MILP日志 = false
+输出目录 = output/cli_generated
+静默 = false
+```
+
+常用值：
+
+| 配置项 | 可选值 |
+|---|---|
+| `预设` | `simplified` / `optimized`（简化版/优化版） |
+| `字数` | 3～10 |
+| `VV模式` | `vv`（逐对 VV）/ `novv`（VV 兜底） |
+| `排列顺序` | `random` / `vowel` / `consonant` |
+| `算法` | `normal`（普通）/ `global`（HiGHS 全局最优） |
+| `补齐开头CV`、`补齐结尾CVR` | `true` / `false`，仅普通算法支持 |
+| `时间上限`、`线程数` | 仅 `算法 = global` 使用，时间单位为秒 |
+| `输出目录` | 相对配置文件所在目录，或绝对路径 |
+
+可选高级键：`预设文件 = 路径`（自定义 presamp）、`基础表 = 路径`（仅普通算法）。
+全局最优路径不支持 `补齐开头CV`、`补齐结尾CVR` 或 `基础表`，配置为 true/非空会明确报错。
+
+也可以命令行调用配置运行器：
+
+```powershell
+python -X utf8 run_config.py 生成配置.txt
+python -X utf8 run_config.py D:\configs\my_config.txt
+```
+
 ## 普通生成
 
 ```powershell

@@ -1,0 +1,100 @@
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import run_config
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ConfigRunnerTests(unittest.TestCase):
+    def test_sample_config_defaults(self):
+        cfg = run_config.read_config(ROOT / "生成配置.txt")
+        self.assertEqual(cfg["preset"], "simplified")
+        self.assertEqual(cfg["length"], 8)
+        self.assertEqual(cfg["vv"], "novv")
+        self.assertEqual(cfg["order"], "random")
+        self.assertEqual(cfg["solver"], "normal")
+        self.assertEqual(cfg["restarts"], 24)
+        self.assertTrue(cfg["output_dir"].endswith("output\\cli_generated"))
+        args = run_config.build_arguments(cfg)
+        self.assertIn("--no-vv", args)
+        self.assertIn("--preset", args)
+        self.assertNotIn("--time-limit", args)
+
+    def test_global_config_and_validation(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
+            base = Path(tmp)
+            path = base / "global.txt"
+            path.write_text(
+                "\n".join(
+                    [
+                        "[生成配置]",
+                        "预设 = 优化版",
+                        "字数 = 3",
+                        "VV模式 = 生成",
+                        "排列顺序 = vowel",
+                        "算法 = 全局最优",
+                        "时间上限 = 30",
+                        "线程数 = 4",
+                        "输出目录 = out_global",
+                        "静默 = true",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            cfg = run_config.read_config(path)
+            self.assertEqual(cfg["preset"], "optimized")
+            self.assertEqual(cfg["vv"], "vv")
+            self.assertEqual(cfg["order"], "vowel")
+            self.assertEqual(cfg["solver"], "global")
+            self.assertEqual(cfg["output_dir"], str((base / "out_global").resolve()))
+            args = run_config.build_arguments(cfg)
+            self.assertIn("--vv", args)
+            self.assertIn("--time-limit", args)
+            self.assertIn("--threads", args)
+            self.assertIn("--quiet", args)
+
+            bad = base / "bad.txt"
+            bad.write_text(
+                "算法 = global\n补齐开头CV = true\n", encoding="utf-8"
+            )
+            with self.assertRaises(run_config.ConfigError):
+                run_config.read_config(bad)
+
+    def test_normal_config_runs_end_to_end(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
+            base = Path(tmp)
+            path = base / "small.txt"
+            path.write_text(
+                "\n".join(
+                    [
+                        "预设 = simplified",
+                        "字数 = 3",
+                        "VV模式 = novv",
+                        "排列顺序 = random",
+                        "算法 = normal",
+                        "搜索次数 = 2",
+                        "输出目录 = gen_out",
+                        "静默 = true",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                code = run_config.main([str(path)])
+            self.assertEqual(code, 0, output.getvalue())
+            folder = base / "gen_out"
+            report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["total_rows"], len((folder / "Reclist.txt").read_text(encoding="utf-8").splitlines()))
+            self.assertEqual(report["coverage"]["pure_starts"], 12)
+            self.assertGreater(report["oto_entries"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
