@@ -8,6 +8,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
+DEFAULT_CONFIG = ROOT / "生成配置.txt"
+PROMPT = "请输入配置文件路径（可直接拖入，回车默认 生成配置.txt）："
 
 
 class ConfigError(ValueError):
@@ -259,9 +261,34 @@ def build_arguments(config: dict) -> list[str]:
     return args
 
 
+def choose_config_path(argv: list[str]) -> str:
+    if argv:
+        return argv[0]
+    config_name = str(DEFAULT_CONFIG)
+    if sys.stdin is None:
+        return config_name
+    try:
+        interactive = sys.stdin.isatty()
+    except (OSError, ValueError):
+        interactive = False
+    if not interactive:
+        return config_name
+    try:
+        entered = input(PROMPT).strip()
+    except EOFError:
+        entered = ""
+    except KeyboardInterrupt:
+        print()
+        raise
+    return _value(entered) or config_name
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    config_name = argv[0] if argv else "生成配置.txt"
+    try:
+        config_name = choose_config_path(argv)
+    except KeyboardInterrupt:
+        return 130
     try:
         config = read_config(config_name)
     except ConfigError as exc:

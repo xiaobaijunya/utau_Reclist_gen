@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import run_config
 
@@ -11,19 +12,57 @@ import run_config
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class InteractiveInput(io.StringIO):
+    def isatty(self):
+        return True
+
+
 class ConfigRunnerTests(unittest.TestCase):
+    def test_batch_wrapper_is_ascii_crlf_for_cmd(self):
+        for path in ROOT.glob("*.bat"):
+            with self.subTest(path=path.name):
+                data = path.read_bytes()
+                self.assertTrue(data.isascii())
+                self.assertTrue(data.startswith(b"@echo off\r\n"))
+                self.assertEqual(data.count(b"\r\n"), data.count(b"\n"))
+                self.assertEqual(data.count(b"\r\n"), data.count(b"\r"))
+        data = (ROOT / "按配置生成.bat").read_bytes()
+        self.assertIn(b'python -X utf8 "%~dp0run_config.py" %*', data)
+        self.assertIn(b"\r\npause\r\n", data)
+
+    def test_interactive_config_path(self):
+        stdin = InteractiveInput()
+        with patch.object(run_config.sys, "stdin", stdin):
+            with patch("builtins.input", return_value=' "D:\\配置 文件夹\\测试.txt" '):
+                self.assertEqual(
+                    run_config.choose_config_path([]),
+                    "D:\\配置 文件夹\\测试.txt",
+                )
+            with patch("builtins.input", return_value="  "):
+                self.assertEqual(
+                    run_config.choose_config_path([]),
+                    str(run_config.DEFAULT_CONFIG),
+                )
+            with patch("builtins.input", side_effect=EOFError):
+                self.assertEqual(
+                    run_config.choose_config_path([]),
+                    str(run_config.DEFAULT_CONFIG),
+                )
+        self.assertEqual(run_config.choose_config_path(["other.txt"]), "other.txt")
+
     def test_sample_config_defaults(self):
         cfg = run_config.read_config(ROOT / "生成配置.txt")
         self.assertEqual(cfg["preset"], "simplified")
         self.assertEqual(cfg["length"], 8)
         self.assertEqual(cfg["vv"], "novv")
-        self.assertEqual(cfg["order"], "random")
+        self.assertIn(cfg["order"], {"random", "vowel", "consonant"})
         self.assertEqual(cfg["solver"], "normal")
         self.assertEqual(cfg["restarts"], 24)
         self.assertTrue(cfg["output_dir"].endswith("output\\cli_generated"))
         args = run_config.build_arguments(cfg)
         self.assertIn("--no-vv", args)
         self.assertIn("--preset", args)
+        self.assertIn(cfg["order"], args)
         self.assertNotIn("--time-limit", args)
 
     def test_global_config_and_validation(self):

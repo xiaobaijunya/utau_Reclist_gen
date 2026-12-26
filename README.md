@@ -33,6 +33,9 @@ python -m pip install -r requirements-optimal.txt
 另一个配置文件，或把配置文件拖到批处理图标上。配置文本使用 UTF-8，支持 `#` 或 `;`
 开头的注释，键名支持中文或英文。
 
+批处理只使用 ASCII 字符和 Windows 换行定位 Python；中文提示和路径由 `run_config.py`
+处理。无论生成成功还是报错，窗口都会暂停，等你看完信息后按任意键关闭。
+
 默认配置内容示例：
 
 ```ini

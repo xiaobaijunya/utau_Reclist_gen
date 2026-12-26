@@ -1,0 +1,2 @@
+# cmd.exe parses batch files by byte offset; keep their actual CRLF bytes in Git.
+*.bat -text
