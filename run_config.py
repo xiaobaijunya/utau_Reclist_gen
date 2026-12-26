@@ -8,7 +8,17 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_CONFIG = ROOT / "生成配置.txt"
+
+
+def default_config_path() -> Path:
+    """Return the default config beside the script or the packaged EXE."""
+
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "生成配置.txt"
+    return ROOT / "生成配置.txt"
+
+
+DEFAULT_CONFIG = default_config_path()
 PROMPT = "请输入配置文件路径（可直接拖入，回车默认 生成配置.txt）："
 
 

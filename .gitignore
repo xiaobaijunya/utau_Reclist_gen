@@ -4,3 +4,6 @@ __pycache__/
 _vendor/
 output/
 录音表全集/
+build/
+dist/
+release/

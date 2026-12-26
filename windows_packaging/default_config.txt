@@ -1,0 +1,45 @@
+# UTAU 录音表生成配置
+# 修改等号右侧的值后保存，双击“按配置生成.exe”运行。
+# 以 # 或 ; 开头的是注释；输出目录与相对路径以本配置文件所在目录为基准。
+
+[生成配置]
+
+# simplified = 简化版，optimized = 优化版
+预设 = simplified
+
+# 每行槽位数：3～10（推荐 6 或 8）
+字数 = 8
+
+# novv = 不生成逐对 VV（使用 VV 兜底组），vv = 生成逐对 VV（如 a ai）
+VV模式 = novv
+
+# random = 乱序，vowel = 按 [VOWEL] 顺序，consonant = 按 [CONSONANT] 顺序
+排列顺序 = random
+
+# normal = 普通快速算法，global = HiGHS 全局最优路径
+算法 = normal
+
+# 普通算法的独立搜索次数
+搜索次数 = 24
+随机种子 = 20261226
+
+# 仅普通算法支持的可选边界补全
+补齐开头CV = false
+补齐结尾CVR = false
+
+# 仅“算法 = global”使用
+时间上限 = 120
+线程数 = 8
+显示MILP日志 = false
+
+# 输出目录
+输出目录 = output/cli_generated
+
+# 可选：使用自定义 presamp（留空则使用内置预设）
+# 预设文件 = risku简化版presamp.ini
+
+# 可选：普通算法的基础录音表（全局最优路径不支持）
+# 基础表 = base_reclist.txt
+
+# true 时只输出错误
+静默 = false

@@ -7,6 +7,25 @@
 
 旧的 2.x 版本保存在 `1.0` 分支。
 
+## 直接使用：Windows 免安装 EXE（推荐给普通用户）
+
+到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.0-Windows-x64.zip`，解压整个文件夹后即可使用，
+**不需要安装 Python 或联网**：
+
+| 程序 | 用途 |
+|---|---|
+| `检查presamp.exe` | 双击后拖入/输入 presamp.ini，检查音素表并保留结果窗口 |
+| `按配置生成.exe` | 双击后按 `生成配置.txt` 生成 Reclist.txt、oto.ini、报告；内置普通算法和 HiGHS 全局算法 |
+| `生成配置.txt` | 用记事本改好保存即可；输出目录相对于配置文件所在目录 |
+
+两个 EXE 都是单文件 Windows x64 程序。请把 `生成配置.txt` 与 EXE 放在同一目录，或把另一份配置
+拖到“按配置生成.exe”上。完整操作、配置项、常见问题见
+[`windows_packaging/打包版使用说明.txt`](windows_packaging/打包版使用说明.txt)（Release 包中名为
+`先读我-使用说明.txt`）。
+
+> 这些 EXE 未做代码签名，首次运行可能出现 Windows SmartScreen 提示。请仅从本仓库 Releases
+> 下载，并可用随附的 `SHA256SUMS.txt` 校验文件；不要把“关闭杀毒软件”当作运行条件。
+
 ## 环境与安装
 
 要求 Python 3.10+。
@@ -261,6 +280,30 @@ python -X utf8 check_presamp.py
 ```
 
 输入 presamp 路径（可拖入文件）后，会检查 `[VOWEL]`、`[CONSONANT]` 是否能正确读取，列出仅单边出现的音素、两段中的重复音素及出现行号/位置。拼音清单用英文逗号紧接输出，不留空格。
+
+不想使用 Python 时，可直接双击 Release 包中的 `检查presamp.exe`；功能相同，并支持把 ini 拖到 EXE 图标上。
+
+## 构建 Windows EXE 与发布包
+
+打包脚本面向 64 位 Windows 和 Python 3.13。先安装依赖与 PyInstaller：
+
+```powershell
+python -m pip install -r requirements-build.txt
+python -X utf8 windows_packaging/build_windows.py
+```
+
+在干净、已提交的工作区中，脚本会用 PyInstaller 生成单文件、带控制台的
+`按配置生成.exe` 和 `检查presamp.exe`，自动对编译后的 EXE 冒烟测试（检查器、普通生成、
+内置 HiGHS 全局求解），并在 `release/v<VERSION>/` 输出：
+
+- 两个可直接下载的 EXE；
+- `UTAU-Reclist-Generator-v<VERSION>-Windows-x64.zip`：EXE、默认配置、示例 presamp、使用说明、第三方许可证；
+- `UTAU-Reclist-Generator-v<VERSION>-Source.zip`：由 `git archive HEAD` 生成的完整源码归档；
+- `SHA256SUMS.txt`：以上发布文件的校验值。
+
+`VERSION` 文件是版本号的唯一来源。若只是开发时验证构建，可加 `--skip-source`（或 `--skip-smoke`）；
+正式发布应提交改动后不加跳过参数重新构建。临时 PyInstaller 目录默认自动清理，`--keep-build` 可保留排查。
+打包后的 EXE 仅依赖其内部内容，不需要目标电脑安装 Python、Highs 或 NumPy。
 
 ## 测试
 

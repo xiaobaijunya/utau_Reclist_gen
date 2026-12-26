@@ -51,7 +51,9 @@ class ConfigRunnerTests(unittest.TestCase):
         self.assertEqual(run_config.choose_config_path(["other.txt"]), "other.txt")
 
     def test_sample_config_defaults(self):
-        cfg = run_config.read_config(ROOT / "生成配置.txt")
+        # The tracked release template is stable; the checkout's own
+        # 生成配置.txt is intentionally editable by the user.
+        cfg = run_config.read_config(ROOT / "windows_packaging" / "default_config.txt")
         self.assertEqual(cfg["preset"], "simplified")
         self.assertEqual(cfg["length"], 8)
         self.assertEqual(cfg["vv"], "novv")
@@ -65,6 +67,19 @@ class ConfigRunnerTests(unittest.TestCase):
         self.assertIn("--preset", args)
         self.assertIn(cfg["order"], args)
         self.assertNotIn("--time-limit", args)
+
+    def test_frozen_default_config_sits_beside_the_exe(self):
+        fake_exe = Path(tempfile.gettempdir()) / "发给别人的文件夹" / "按配置生成.exe"
+        with patch.object(run_config.sys, "frozen", True, create=True), patch.object(
+            run_config.sys, "executable", str(fake_exe)
+        ):
+            self.assertEqual(
+                run_config.default_config_path(),
+                fake_exe.parent.resolve() / "生成配置.txt",
+            )
+        self.assertEqual(
+            run_config.default_config_path(), ROOT / "生成配置.txt"
+        )
 
     def test_global_config_and_validation(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:

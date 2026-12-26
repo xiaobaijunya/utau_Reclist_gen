@@ -1,0 +1,2 @@
+-r requirements-optimal.txt
+pyinstaller==6.22.3
