@@ -6,6 +6,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from output_log import tee_output
+
 
 ROOT = Path(__file__).resolve().parent
 
@@ -304,25 +306,35 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"配置错误：{exc}", file=sys.stderr)
         return 2
-    if not config["quiet"]:
-        print(f"读取配置：{config['_config_path']}")
-        print(
-            f"预设={config['preset']}  字数={config['length']}  VV={config['vv']}  "
-            f"顺序={config['order']}  算法={config['solver']}"
-        )
-        print(f"输出目录：{config['output_dir']}")
-        if config["solver"] == "global":
-            print(f"求解上限：{config['time_limit']:g} 秒，线程：{config['threads']}")
-        print("-" * 64)
     args = build_arguments(config)
+    log_path = Path(config["output_dir"]) / "log.txt"
     try:
-        if config["solver"] == "normal":
-            from generate_reclist import main as generator_main
-        else:
-            from generate_global_opt import main as generator_main
-        return generator_main(args)
-    except (ImportError, OSError, ValueError) as exc:
-        print(f"生成失败：{exc}", file=sys.stderr)
+        with tee_output(log_path):
+            if not config["quiet"]:
+                print(f"读取配置：{config['_config_path']}")
+                print(
+                    f"预设={config['preset']}  字数={config['length']}  VV={config['vv']}  "
+                    f"顺序={config['order']}  算法={config['solver']}"
+                )
+                print(f"输出目录：{config['output_dir']}")
+                print(f"运行日志：{log_path}")
+                if config["solver"] == "global":
+                    print(
+                        f"求解上限：{config['time_limit']:g} 秒，"
+                        f"线程：{config['threads']}"
+                    )
+                print("-" * 64)
+            try:
+                if config["solver"] == "normal":
+                    from generate_reclist import main as generator_main
+                else:
+                    from generate_global_opt import main as generator_main
+                return generator_main(args)
+            except (ImportError, OSError, ValueError) as exc:
+                print(f"生成失败：{exc}", file=sys.stderr)
+                return 2
+    except OSError as exc:
+        print(f"生成失败：无法创建日志文件 {log_path}：{exc}", file=sys.stderr)
         return 2
 
 

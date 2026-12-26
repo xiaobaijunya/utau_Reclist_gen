@@ -9,7 +9,7 @@
 
 ## 直接使用：Windows 免安装 EXE（推荐给普通用户）
 
-到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.0-Windows-x64.zip`，解压整个文件夹后即可使用，
+到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.1-Windows-x64.zip`，解压整个文件夹后即可使用，
 **不需要安装 Python 或联网**：
 
 | 程序 | 用途 |
@@ -22,6 +22,10 @@
 拖到“按配置生成.exe”上。完整操作、配置项、常见问题见
 [`windows_packaging/打包版使用说明.txt`](windows_packaging/打包版使用说明.txt)（Release 包中名为
 `先读我-使用说明.txt`）。
+
+GitHub 上传接口会过滤 Release 附件里的中文名，所以**单独下载**时，两个 EXE 的附件名是
+`UTAU-Reclist-Gen-Windows-x64.exe`（生成器）和 `Check-Presamp-Windows-x64.exe`（检查器），
+页面用中文标签显示；二进制内容与 ZIP 里的中文名 EXE 相同。推荐直接下载免安装 ZIP。
 
 > 这些 EXE 未做代码签名，首次运行可能出现 Windows SmartScreen 提示。请仅从本仓库 Releases
 > 下载，并可用随附的 `SHA256SUMS.txt` 校验文件；不要把“关闭杀毒软件”当作运行条件。
@@ -74,6 +78,10 @@ VV模式 = novv
 输出目录 = output/cli_generated
 静默 = false
 ```
+
+通过 `按配置生成.bat`、`按配置生成.exe` 或 `python run_config.py` 运行时，终端显示的信息
+（配置摘要、算法状态、输出文件、耗时以及错误信息）会同时保存到输出目录的 `log.txt`。
+每次运行都会覆盖上一次的 `log.txt`；`静默 = true` 时只记录错误。普通或全局算法使用同一份日志。
 
 常用值：
 
@@ -296,10 +304,10 @@ python -X utf8 windows_packaging/build_windows.py
 `按配置生成.exe` 和 `检查presamp.exe`，自动对编译后的 EXE 冒烟测试（检查器、普通生成、
 内置 HiGHS 全局求解），并在 `release/v<VERSION>/` 输出：
 
-- 两个可直接下载的 EXE；
+- 中文名的两个 EXE，以及供 GitHub 附件使用的 ASCII 别名副本；
 - `UTAU-Reclist-Generator-v<VERSION>-Windows-x64.zip`：EXE、默认配置、示例 presamp、使用说明、第三方许可证；
 - `UTAU-Reclist-Generator-v<VERSION>-Source.zip`：由 `git archive HEAD` 生成的完整源码归档；
-- `SHA256SUMS.txt`：以上发布文件的校验值。
+- `SHA256SUMS.txt`：以上文件（中文名、英文别名及两个 ZIP）的校验值。
 
 `VERSION` 文件是版本号的唯一来源。若只是开发时验证构建，可加 `--skip-source`（或 `--skip-smoke`）；
 正式发布应提交改动后不加跳过参数重新构建。临时 PyInstaller 目录默认自动清理，`--keep-build` 可保留排查。

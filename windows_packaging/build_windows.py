@@ -35,6 +35,13 @@ if VENDOR.is_dir():
 PRODUCT_NAME = "UTAU Reclist Generator"
 CHECK_NAME = "检查presamp.exe"
 GENERATE_NAME = "按配置生成.exe"
+# GitHub's asset upload API silently strips non-ASCII names. These ASCII
+# aliases are the standalone download names; the binaries inside the portable
+# ZIP and the built EXEs keep their Chinese names.
+EXE_ALIASES = {
+    CHECK_NAME: "Check-Presamp-Windows-x64.exe",
+    GENERATE_NAME: "UTAU-Reclist-Gen-Windows-x64.exe",
+}
 PRESAMP_FILES = ("risku简化版presamp.ini", "risku优化版presamp.ini")
 THIRD_PARTY = (
     ("highspy", "HiGHS-LICENSE.txt"),
@@ -308,6 +315,10 @@ def _run_smoke_tests(exes: dict[str, Path]) -> None:
                 f"按配置生成.exe 普通算法冒烟测试失败（退出码 {code}）：\n{output}"
             )
         normal_report = json.loads(report_path.read_text(encoding="utf-8"))
+        normal_log = (base / "out_normal" / "log.txt").read_text(encoding="utf-8")
+        for marker in ("读取配置：", "运行日志：", "已生成：", "数学最优参考", "生成耗时："):
+            if marker not in normal_log:
+                raise SystemExit(f"普通算法的 log.txt 缺少 {marker!r}：\n{normal_log}")
         print(
             f"普通算法：{normal_report['total_rows']} 行；"
             f"下界 {normal_report['mathematical_reference']['rows_lower_bound']} 行"
@@ -337,6 +348,10 @@ def _run_smoke_tests(exes: dict[str, Path]) -> None:
                 f"按配置生成.exe 全局算法冒烟测试失败（退出码 {code}）：\n{output}"
             )
         global_report = json.loads(global_report_path.read_text(encoding="utf-8"))
+        global_log = (base / "out_global" / "log.txt").read_text(encoding="utf-8")
+        for marker in ("读取配置：", "求解上限：", "求解状态：", "生成耗时："):
+            if marker not in global_log:
+                raise SystemExit(f"全局算法的 log.txt 缺少 {marker!r}：\n{global_log}")
         print(
             f"全局算法（内置 HiGHS）：{global_report['total_rows']} 行，"
             f"求解状态 {global_report.get('milp_status', '已输出')}"
@@ -436,19 +451,25 @@ def main(argv: list[str] | None = None) -> int:
 
         for exe in exes.values():
             shutil.copy2(exe, assets_dir / exe.name)
+            shutil.copy2(exe, assets_dir / EXE_ALIASES[exe.name])
         _stage_dir, portable_zip = _assemble_portable(
             assets_dir, exes, work_dir, version
         )
         asset_files: list[Path] = [
-            assets_dir / CHECK_NAME,
-            assets_dir / GENERATE_NAME,
+            assets_dir / EXE_ALIASES[CHECK_NAME],
+            assets_dir / EXE_ALIASES[GENERATE_NAME],
             portable_zip,
         ]
         if not args.skip_source:
             asset_files.append(_create_source_zip(assets_dir, version))
+        checksum_files = [
+            *asset_files,
+            assets_dir / CHECK_NAME,
+            assets_dir / GENERATE_NAME,
+        ]
         checksum_path = assets_dir / "SHA256SUMS.txt"
         checksum_path.write_text(
-            "\n".join(f"{_sha256(path)}  {path.name}" for path in asset_files) + "\n",
+            "\n".join(f"{_sha256(path)}  {path.name}" for path in checksum_files) + "\n",
             encoding="utf-8",
         )
         print("\n>>> 发布文件已生成：")

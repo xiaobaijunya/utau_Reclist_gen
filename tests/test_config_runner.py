@@ -153,6 +153,12 @@ class ConfigRunnerTests(unittest.TestCase):
             text = output.getvalue()
             self.assertIn("数学最优参考：至少 405 行（严格下界", text)
             self.assertRegex(text, r"生成耗时：\d+\.\d{2} 秒")
+            log_path = folder / "log.txt"
+            self.assertTrue(log_path.is_file())
+            log_text = log_path.read_text(encoding="utf-8")
+            self.assertEqual(log_text, text)
+            self.assertIn(f"运行日志：{log_path}", log_text)
+            self.assertIn("已生成：", log_text)
 
 
 if __name__ == "__main__":
