@@ -93,6 +93,78 @@ def _core_is_complete(model: PhonemeModel, coverage: Coverage) -> bool:
     )
 
 
+def row_lower_bound_reference(
+    model: PhonemeModel, config: GenerationConfig
+) -> dict:
+    """Return a counting lower bound for rows without base-table input.
+
+    This is a rigorous lower bound, not a claim that it is attainable or the
+    exact optimum.  Core-only rows have no explicit R and contribute one start
+    and one VR each.  Optional boundary rows may contain R segments, allowing
+    several starts or endings per row; those configurations use segment-based
+    capacities instead.  Base rows can be arbitrarily long, so no reference is
+    returned for them by the caller.
+    """
+
+    config.validate()
+    length = config.length
+    pure = set(model.pure_tokens)
+    actual_groups = set(model.actual_groups)
+    optional_boundaries = config.cover_start_cv or config.cover_end_cv
+    if optional_boundaries:
+        segments_per_row = (length + 1) // 2
+        ending_segments_per_row = (length + 1) // 3
+        requirements = {
+            "plain_cv": (len(model.tokens), length - 2),
+            "transitions": (len(model.vowels) * len(model.classes), length - 1),
+            "core_actual_starts": (len(actual_groups), 1),
+            "core_pure_starts": (len(pure), segments_per_row),
+            "vr": (len(model.vowels), segments_per_row),
+        }
+        if config.cover_start_cv:
+            requirements["optional_start_cv"] = (
+                len(model.tokens),
+                segments_per_row,
+            )
+        if config.cover_end_cv:
+            requirements["optional_end_cv"] = (
+                len(model.tokens) - len(pure),
+                ending_segments_per_row,
+            )
+        scope = "core_with_optional_boundaries"
+    else:
+        # A pure-token start can also satisfy the actual start group of that
+        # token (the shared VV fallback group in --no-vv mode).  Every
+        # remaining start group needs its own core-row start.
+        groups_covered_by_pure = {
+            model.onset_of[token] for token in pure
+        } & actual_groups
+        start_requirements = len(pure) + len(actual_groups - groups_covered_by_pure)
+        requirements = {
+            "plain_cv": (len(model.tokens), length - 2),
+            "transitions": (len(model.vowels) * len(model.classes), length - 1),
+            "starts": (start_requirements, 1),
+            "vr": (len(model.vowels), 1),
+        }
+        scope = "core_only"
+    constraints = {}
+    for name, (required, capacity) in requirements.items():
+        constraints[name] = {
+            "required": required,
+            "capacity_per_row": capacity,
+            "row_lower_bound": (required + capacity - 1) // capacity,
+        }
+    return {
+        "rows_lower_bound": max(
+            item["row_lower_bound"] for item in constraints.values()
+        ),
+        "is_exact_optimum": False,
+        "scope": scope,
+        "allows_explicit_r": optional_boundaries,
+        "constraints": constraints,
+    }
+
+
 def ordered_tokens_for(model: PhonemeModel, order: str) -> list[str]:
     """Return the deterministic prefix-token order for an ordered mode."""
     if order == "vowel":
@@ -313,7 +385,6 @@ def _append_boundary_rows(
 ) -> None:
     if not (cover_start or cover_end):
         return
-    filler = model.tokens[0]
     end_targets = [t for t in model.tokens if t not in set(model.pure_tokens)]
     while True:
         coverage = scan_coverage(rows, model)
@@ -324,52 +395,35 @@ def _append_boundary_rows(
         if not missing_start and not missing_end:
             return
 
-        if cover_start and not cover_end:
-            capacity = (length + 1) // 2
-            chunk = missing_start[:capacity]
+        if missing_end:
+            # A token after R is a "-CV" start and is not counted as "CV_R".
+            # An ending therefore needs a two-token segment [lead, end].
+            # Pair it with a missing start when possible; otherwise the ending
+            # token itself is the least wasteful structural lead-in.
+            starts = list(missing_start)
+            ends = missing_end[: (length + 1) // 3]
             row: list[str] = []
-            for i, token in enumerate(chunk):
-                if i:
+            for end_token in ends:
+                start_token = starts.pop(0) if starts else end_token
+                if row:
                     row.append("R")
-                row.append(token)
-            while len(row) < length:
-                row.append(filler)
-            rows.append(row[:length])
-            continue
-
-        # Ending coverage needs a segment of at least two tokens.  Packing
-        # several such segments into one row also provides their starts.
-        if cover_end and missing_end:
-            capacity = (length + 1) // 3
-            ends = missing_end[:capacity]
-            starts = missing_start[:capacity]
-            parts: list[list[str]] = []
-            for i, end_token in enumerate(ends):
-                start_token = starts[i] if i < len(starts) else filler
-                parts.append([start_token, end_token])
-            padding = length - (3 * len(parts) - 1)
-            # Padding goes after the first start and before its end, so the
-            # first "-CV" and every "CV_R" remain at the required positions.
-            parts[0] = [parts[0][0]] + [filler] * padding + [parts[0][1]]
-            row = []
-            for i, part in enumerate(parts):
-                if i:
-                    row.append("R")
-                row.extend(part)
+                row.extend((start_token, end_token))
+            # Pack any remaining missing starts as one-token segments into the
+            # unused capacity rather than padding with an unrelated token.
+            while starts and len(row) + 2 <= length:
+                row.extend(("R", starts.pop(0)))
             rows.append(row)
             continue
 
-        # End coverage is complete, with start coverage still outstanding.
-        capacity = (length + 1) // 2
-        chunk = missing_start[:capacity]
+        # Only "-CV" starts remain.  One token per segment is sufficient;
+        # do not pad the final, shorter row with arbitrary filler syllables.
+        chunk = missing_start[: (length + 1) // 2]
         row = []
-        for i, token in enumerate(chunk):
-            if i:
+        for token in chunk:
+            if row:
                 row.append("R")
             row.append(token)
-        while len(row) < length:
-            row.append(filler)
-        rows.append(row[:length])
+        rows.append(row)
 
 
 def generate_reclist(
@@ -433,6 +487,9 @@ def generate_reclist(
         if not (targets <= coverage.end_cv):
             raise AssertionError("内部错误：CV_R 完整覆盖未满足。")
 
+    mathematical_reference = (
+        row_lower_bound_reference(model, config) if base_row_count == 0 else None
+    )
     report = {
         "length": config.length,
         "cover_start_cv": config.cover_start_cv,
@@ -449,6 +506,7 @@ def generate_reclist(
         "generated_rows": len(rows) - base_row_count,
         "core_rows_including_base": core_row_count,
         "optional_boundary_rows": len(rows) - core_row_count,
+        "mathematical_reference": mathematical_reference,
         "tokens": len(model.tokens),
         "vowels": len(model.vowels),
         "classes": len(model.classes),

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from reclist_optimizer import (
@@ -60,6 +61,7 @@ def make_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    start_time = time.perf_counter()
     args = make_parser().parse_args(argv)
     presamp_path = args.presamp if args.presamp is not None else PRESETS[args.preset]
     try:
@@ -103,6 +105,16 @@ def main(argv=None) -> int:
             f"录音行：{rep['total_rows']}（基础 {rep['base_rows']}，"
             f"本次生成 {rep['generated_rows']}；其中边界可选补行 {rep['optional_boundary_rows']}）"
         )
+        reference = rep.get("mathematical_reference")
+        if reference is not None:
+            lower_bound = reference["rows_lower_bound"]
+            print(
+                f"数学最优参考：至少 {lower_bound} 行"
+                f"（严格下界，实际最优可能更高；当前方案多 "
+                f"{rep['total_rows'] - lower_bound} 行）"
+            )
+        else:
+            print("数学最优参考：使用基础表时暂无适用的严格下界")
         cov = rep["coverage"]
         req = rep["required"]
         print(
@@ -123,6 +135,7 @@ def main(argv=None) -> int:
                 f"{utilization['theoretical_capacity']} = "
                 f"{utilization['utilization_percent']:.2f}%"
             )
+        print(f"生成耗时：{time.perf_counter() - start_time:.2f} 秒")
     return 0
 
 

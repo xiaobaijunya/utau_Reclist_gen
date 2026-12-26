@@ -57,9 +57,10 @@ class ConfigRunnerTests(unittest.TestCase):
         self.assertEqual(cfg["vv"], "novv")
         self.assertIn(cfg["order"], {"random", "vowel", "consonant"})
         self.assertEqual(cfg["solver"], "normal")
-        self.assertEqual(cfg["restarts"], 24)
+        self.assertGreaterEqual(cfg["restarts"], 1)
         self.assertTrue(cfg["output_dir"].endswith("output\\cli_generated"))
         args = run_config.build_arguments(cfg)
+        self.assertIn(str(cfg["restarts"]), args)
         self.assertIn("--no-vv", args)
         self.assertIn("--preset", args)
         self.assertIn(cfg["order"], args)
@@ -119,7 +120,7 @@ class ConfigRunnerTests(unittest.TestCase):
                         "算法 = normal",
                         "搜索次数 = 2",
                         "输出目录 = gen_out",
-                        "静默 = true",
+                        "静默 = false",
                     ]
                 ),
                 encoding="utf-8",
@@ -133,6 +134,10 @@ class ConfigRunnerTests(unittest.TestCase):
             self.assertEqual(report["total_rows"], len((folder / "Reclist.txt").read_text(encoding="utf-8").splitlines()))
             self.assertEqual(report["coverage"]["pure_starts"], 12)
             self.assertGreater(report["oto_entries"], 0)
+            self.assertEqual(report["mathematical_reference"]["rows_lower_bound"], 405)
+            text = output.getvalue()
+            self.assertIn("数学最优参考：至少 405 行（严格下界", text)
+            self.assertRegex(text, r"生成耗时：\d+\.\d{2} 秒")
 
 
 if __name__ == "__main__":

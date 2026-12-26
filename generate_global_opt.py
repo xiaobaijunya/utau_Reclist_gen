@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 from generate_reclist import PRESETS, make_parser
@@ -13,6 +14,7 @@ from reclist_optimizer.pipeline import write_generation_outputs
 
 
 def main(argv=None) -> int:
+    start_time = time.perf_counter()
     parser = make_parser()
     parser.description = (
         "全局最优路径：用 HiGHS 求解分层整数流 MILP；返回可行录音表和严格对偶下界。"
@@ -66,6 +68,7 @@ def main(argv=None) -> int:
         util = report.get("utilization")
         if util:
             print(f"利用率：{util['utilization_percent']:.2f}%")
+        print(f"生成耗时：{time.perf_counter() - start_time:.2f} 秒")
     return 0
 
 

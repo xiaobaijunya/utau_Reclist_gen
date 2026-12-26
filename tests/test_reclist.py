@@ -10,6 +10,7 @@ from reclist_optimizer import (
     generate_reclist,
     load_presamp,
     parse_presamp,
+    row_lower_bound_reference,
     scan_coverage,
 )
 from reclist_optimizer.solver import ordered_tokens_for, read_base_reclist
@@ -161,6 +162,46 @@ class SolverTests(unittest.TestCase):
                 # from the implicit end boundary, never a written trailing _R.
                 self.assertEqual(row.count("R"), 0)
 
+    def test_mathematical_reference_is_a_strict_lower_bound(self):
+        reference = row_lower_bound_reference(
+            self.simplified, GenerationConfig(length=8)
+        )
+        self.assertFalse(reference["is_exact_optimum"])
+        self.assertEqual(reference["rows_lower_bound"], 68)
+        self.assertEqual(
+            reference["constraints"]["plain_cv"],
+            {"required": 405, "capacity_per_row": 6, "row_lower_bound": 68},
+        )
+        pairwise = load_presamp(SIMPLIFIED, generate_vv=True)
+        self.assertEqual(
+            row_lower_bound_reference(pairwise, GenerationConfig(length=8))[
+                "rows_lower_bound"
+            ],
+            99,
+        )
+        optimized_pairwise = load_presamp(OPTIMIZED, generate_vv=True)
+        self.assertEqual(
+            row_lower_bound_reference(
+                optimized_pairwise, GenerationConfig(length=3)
+            )["rows_lower_bound"],
+            529,
+        )
+        start_only = row_lower_bound_reference(
+            self.simplified,
+            GenerationConfig(length=8, cover_start_cv=True),
+        )
+        self.assertEqual(start_only["rows_lower_bound"], 102)
+        self.assertTrue(start_only["allows_explicit_r"])
+        both = row_lower_bound_reference(
+            self.simplified,
+            GenerationConfig(length=8, cover_start_cv=True, cover_end_cv=True),
+        )
+        self.assertEqual(both["rows_lower_bound"], 131)
+        self.assertEqual(
+            both["constraints"]["optional_end_cv"],
+            {"required": 393, "capacity_per_row": 3, "row_lower_bound": 131},
+        )
+
     def test_simplified_core_beats_legacy_and_is_complete(self):
         result = generate_reclist(
             self.simplified, GenerationConfig(length=8, restarts=4)
@@ -247,6 +288,24 @@ class SolverTests(unittest.TestCase):
         end_targets = set(self.simplified.tokens) - set(self.simplified.pure_tokens)
         self.assertTrue(end_targets <= result.coverage.end_cv)
         self.assertGreater(result.report["optional_boundary_rows"], 0)
+        self.assertEqual(
+            result.report["mathematical_reference"]["rows_lower_bound"], 131
+        )
+        optional_rows = result.rows[result.report["core_rows_including_base"]:]
+        self.assertEqual(len(optional_rows), result.report["optional_boundary_rows"])
+        for row in optional_rows:
+            self.assertNotIn(
+                self.simplified.tokens[0],
+                row,
+                "可选边界行不应使用无关的 a 作为占位填充",
+            )
+            segments: list[list[str]] = [[]]
+            for token in row:
+                if token == "R":
+                    segments.append([])
+                else:
+                    segments[-1].append(token)
+            self.assertTrue(all(1 <= len(segment) <= 2 for segment in segments), row)
 
     def test_optional_start_only_and_end_only(self):
         start_only = generate_reclist(
@@ -254,12 +313,20 @@ class SolverTests(unittest.TestCase):
             GenerationConfig(length=8, restarts=4, cover_start_cv=True),
         )
         self.assertEqual(start_only.coverage.start_cv, set(self.simplified.tokens))
+        for row in start_only.rows[start_only.report["core_rows_including_base"]:]:
+            self.assertEqual(row[1::2], ["R"] * (len(row) // 2), row)
         end_only = generate_reclist(
             self.simplified,
             GenerationConfig(length=8, restarts=4, cover_end_cv=True),
         )
         end_targets = set(self.simplified.tokens) - set(self.simplified.pure_tokens)
         self.assertTrue(end_targets <= end_only.coverage.end_cv)
+        for result in (start_only, end_only):
+            optional_rows = result.rows[result.report["core_rows_including_base"]:]
+            self.assertTrue(optional_rows)
+            self.assertTrue(
+                all(self.simplified.tokens[0] not in row for row in optional_rows)
+            )
 
     def test_base_rows_are_preserved_and_not_duplicated(self):
         first = generate_reclist(
@@ -273,6 +340,7 @@ class SolverTests(unittest.TestCase):
         )
         self.assertEqual(second.rows[:10], base)
         self.assertEqual(second.base_row_count, 10)
+        self.assertIsNone(second.report["mathematical_reference"])
         self._assert_core(self.simplified, second)
         self.assertLessEqual(second.report["total_rows"], first.report["total_rows"] + 2)
 
