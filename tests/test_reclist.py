@@ -77,6 +77,54 @@ class PresampTests(unittest.TestCase):
                 )
             )
 
+    def test_duplicate_vowel_rows_merge_without_changing_vowel_order(self):
+        text = "\n".join(
+            [
+                "[VOWEL]",
+                "a=A=a,ba=100",
+                "i=i=i,bi=100",
+                "a=A-alt=pa,ca,ba=100",
+                "[CONSONANT]",
+                "b=ba,bi=0",
+                "p=pa=0",
+                "c=ca=0",
+            ]
+        )
+        model = parse_presamp(text)
+        # The same first field ("a") is the merge key.  Generation order stays
+        # in first-appearance order across the original rows.
+        self.assertEqual(model.vowels, ("a", "i"))
+        self.assertEqual(model.tokens, ("a", "ba", "i", "bi", "pa", "ca"))
+        self.assertEqual(model.vowel_tokens["a"], ("a", "ba", "pa", "ca"))
+        self.assertEqual(model.vowel_tokens["i"], ("i", "bi"))
+
+        vowel_lines = []
+        in_vowel = False
+        for raw in model.effective_text.splitlines():
+            stripped = raw.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                in_vowel = stripped[1:-1].strip().upper() == "VOWEL"
+                continue
+            if in_vowel and stripped:
+                vowel_lines.append(stripped)
+        self.assertEqual(
+            vowel_lines,
+            ["a=A=a,ba,pa,ca=100", "i=i=i,bi=100"],
+        )
+        self.assertNotIn("a=A-alt", model.effective_text)
+        reparsed = parse_presamp(model.effective_text)
+        self.assertEqual(reparsed.vowels, model.vowels)
+        self.assertEqual(reparsed.vowel_tokens, model.vowel_tokens)
+        self.assertEqual(set(reparsed.tokens), set(model.tokens))
+
+        # Choosing "by VOWEL order" must not adopt the merged-row token order.
+        result = generate_reclist(
+            model, GenerationConfig(length=6, restarts=1, order="vowel")
+        )
+        self.assertEqual(
+            result.rows[0], ["a", "ba", "i", "bi", "pa", "ca"]
+        )
+
     def test_parse_rejects_bad_input(self):
         with self.assertRaises(ValueError):
             parse_presamp("[VOWEL]\na=a\n[CONSONANT]\nb=ba=1\n")

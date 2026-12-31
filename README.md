@@ -7,12 +7,12 @@
 
 旧的 2.x 版本保存在 `1.0` 分支。
 
-> **v1.1.2 更新：** 新增“结尾CVR当普通CV”选项，普通与全局算法均支持。行尾可
-> 直接生成普通 CV 别名，不再生成 CV_R/CVR；默认关闭，旧配置行为不变。
+> **v1.1.3 更新：** 自动合并 presamp.ini 中第一个字段相同的重复 `[VOWEL]` 行，
+> 不改变按 VOWEL 顺序生成时的音素次序。v1.1.2 的“结尾CVR当普通CV”选项继续保留。
 
 ## 直接使用：Windows 免安装 EXE（推荐给普通用户）
 
-到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.2-Windows-x64.zip`，解压整个文件夹后即可使用，
+到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.3-Windows-x64.zip`，解压整个文件夹后即可使用，
 **不需要安装 Python 或联网**：
 
 | 程序 | 用途 |
@@ -204,6 +204,30 @@ python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/f
   最后一行因此可以短于 `L`。需覆盖终点时，每段至少需要两个音素，其中前一个是
   结构上必需的起点，优先复用仍缺少的 `-CV` 目标，否则复用该终点本身，不再插入
   与覆盖无关的占位音。
+
+### 重复的 [VOWEL] 行
+
+同一个 presamp 允许把指向同一元音的 CV 拆成多行书写，例如多行都以相同的第一个
+字段开头，但后面的 CV 列表不同。程序读取时会把第一个字段相同的 `[VOWEL]` 行
+视为同一组，并在输出的 `presamp_effective.ini` 中**自动合并成一行**：
+
+```ini
+[VOWEL]
+an=an=ban,can=100
+...
+an=an=dan,fan=100
+
+# presamp_effective.ini 中合并为：
+an=an=ban,can,dan,fan=100
+```
+
+- 合并依据是每行最左边的第一个字段（presamp 实际使用的元音 `v`），而不是第二个
+  显示字段或末尾的音量字段。
+- 各行的 CV 列表按首次出现顺序合并并去重；合并行留在该字段第一次出现的位置，沿用该行
+  的显示用元音和音量等后续字段，后面的重复行省略。原输入文件不会被修改。
+- `排列顺序 = vowel` 仍按**原始各行音素的首次出现顺序**生成，不会因为把后出现的重复行
+  提前合并而改变首行/前缀顺序。因此合并后的有效 presamp 适合交给 presamp 使用，
+  而生成器自身的 VOWEL 顺序保持不变。
 
 ### 顺序模式
 
