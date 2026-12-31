@@ -7,12 +7,13 @@
 
 旧的 2.x 版本保存在 `1.0` 分支。
 
-> **v1.1.3 更新：** 自动合并 presamp.ini 中第一个字段相同的重复 `[VOWEL]` 行，
-> 不改变按 VOWEL 顺序生成时的音素次序。v1.1.2 的“结尾CVR当普通CV”选项继续保留。
+> **v1.1.4 更新：** 自动合并 presamp.ini 中第一个字段相同的重复 `[VOWEL]` 和
+> `[CONSONANT]` 行，补齐对应的模型分组，同时保持按 VOWEL / CONSONANT 顺序生成时
+> 原始音素的先后次序。v1.1.2 的“结尾CVR当普通CV”选项继续保留。
 
 ## 直接使用：Windows 免安装 EXE（推荐给普通用户）
 
-到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.3-Windows-x64.zip`，解压整个文件夹后即可使用，
+到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.4-Windows-x64.zip`，解压整个文件夹后即可使用，
 **不需要安装 Python 或联网**：
 
 | 程序 | 用途 |
@@ -205,11 +206,11 @@ python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/f
   结构上必需的起点，优先复用仍缺少的 `-CV` 目标，否则复用该终点本身，不再插入
   与覆盖无关的占位音。
 
-### 重复的 [VOWEL] 行
+### 重复的 [VOWEL] / [CONSONANT] 行
 
-同一个 presamp 允许把指向同一元音的 CV 拆成多行书写，例如多行都以相同的第一个
-字段开头，但后面的 CV 列表不同。程序读取时会把第一个字段相同的 `[VOWEL]` 行
-视为同一组，并在输出的 `presamp_effective.ini` 中**自动合并成一行**：
+同一个 presamp 允许把同一组的内容拆成多行书写：多行都使用相同的第一个字段，但后面的
+CV 列表不同。程序读取时会把第一个字段相同的行视为同一组，并在输出的
+`presamp_effective.ini` 中**自动合并成一行**。`[VOWEL]` 和 `[CONSONANT]` 都适用。
 
 ```ini
 [VOWEL]
@@ -221,18 +222,31 @@ an=an=dan,fan=100
 an=an=ban,can,dan,fan=100
 ```
 
-- 合并依据是每行最左边的第一个字段（presamp 实际使用的元音 `v`），而不是第二个
-  显示字段或末尾的音量字段。
+```ini
+[CONSONANT]
+b=ba,bi=0
+...
+b=bo,bu=0
+
+# presamp_effective.ini 中合并为：
+b=ba,bi,bo,bu=0
+```
+
+- 合并依据是每行最左边的第一个字段：`[VOWEL]` 是元音 `v`，`[CONSONANT]` 是辅音组名。
+  `[VOWEL]` 的第二个显示字段和末尾音量字段不参与分组。
 - 各行的 CV 列表按首次出现顺序合并并去重；合并行留在该字段第一次出现的位置，沿用该行
-  的显示用元音和音量等后续字段，后面的重复行省略。原输入文件不会被修改。
-- `排列顺序 = vowel` 仍按**原始各行音素的首次出现顺序**生成，不会因为把后出现的重复行
-  提前合并而改变首行/前缀顺序。因此合并后的有效 presamp 适合交给 presamp 使用，
-  而生成器自身的 VOWEL 顺序保持不变。
+  的显示用元音、音量等后续字段，后面的重复行省略。原输入文件不会被修改。
+- 模型中的 `vowel_tokens`、`consonant_tokens` 和 `groups` 也包含重复行贡献的全部
+  CV，不再只记录该组第一行的内容。
+- `排列顺序 = vowel` 仍按**原始 `[VOWEL]` 各行音素的首次出现顺序**生成；
+  `排列顺序 = consonant` 仍按**原始 `[CONSONANT]` 各行音素的首次出现顺序**生成。
+  后出现的重复行贡献的新音素留在原位置，不会为了合并而提前到第一次出现的组名下面。
+  因此合并后的有效 presamp 适合交给 presamp 使用，而生成器自身的顺序保持不变。
 
 ### 顺序模式
 
 - `vowel`：先严格按 `[VOWEL]` 段的原始音素顺序整行排列，从该段第一个拼音开始；所有目标音素排完后，才进入随机补充阶段。
-- `consonant`：先按 `[CONSONANT]` 段真实辅音组的顺序排列，然后随机补充。
+- `consonant`：先按 `[CONSONANT]` 段各行音素的首次出现顺序排列（重复组名不改变原顺序），然后随机补充。
 - `random`：不固定前缀，直接随机补充。
 
 ## 全局最优（HiGHS MILP）

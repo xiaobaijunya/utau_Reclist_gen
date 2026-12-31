@@ -125,6 +125,55 @@ class PresampTests(unittest.TestCase):
             result.rows[0], ["a", "ba", "i", "bi", "pa", "ca"]
         )
 
+    def test_duplicate_consonant_rows_merge_without_changing_consonant_order(self):
+        text = "\n".join(
+            [
+                "[VOWEL]",
+                "a=a=ba,bi,pa,pi,bo=100",
+                "[CONSONANT]",
+                "b=ba,bi=0",
+                "p=pa,pi=0",
+                "b=bo,bi=0",
+            ]
+        )
+        model = parse_presamp(text)
+        self.assertEqual(model.consonants, ("b", "p"))
+        self.assertEqual(model.consonant_tokens["b"], ("ba", "bi", "bo"))
+        self.assertEqual(model.consonant_tokens["p"], ("pa", "pi"))
+        self.assertEqual(
+            model.consonant_cv_tokens, ("ba", "bi", "pa", "pi", "bo")
+        )
+        self.assertEqual(
+            ordered_tokens_for(model, "consonant"),
+            ["ba", "bi", "pa", "pi", "bo"],
+        )
+
+        consonant_lines = []
+        in_consonant = False
+        for raw in model.effective_text.splitlines():
+            stripped = raw.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                in_consonant = stripped[1:-1].strip().upper() == "CONSONANT"
+                continue
+            if in_consonant and stripped:
+                consonant_lines.append(stripped)
+        self.assertEqual(
+            consonant_lines,
+            ["b=ba,bi,bo=0", "p=pa,pi=0"],
+        )
+        reparsed = parse_presamp(model.effective_text)
+        self.assertEqual(reparsed.consonants, model.consonants)
+        self.assertEqual(reparsed.consonant_tokens, model.consonant_tokens)
+
+        # The duplicate row's "bo" stays in its original flattened position
+        # instead of being moved directly after the first "b" row.
+        result = generate_reclist(
+            model, GenerationConfig(length=5, restarts=1, order="consonant")
+        )
+        self.assertEqual(
+            result.rows[0], ["ba", "bi", "pa", "pi", "bo"]
+        )
+
     def test_parse_rejects_bad_input(self):
         with self.assertRaises(ValueError):
             parse_presamp("[VOWEL]\na=a\n[CONSONANT]\nb=ba=1\n")

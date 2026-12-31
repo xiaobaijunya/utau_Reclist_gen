@@ -7,11 +7,11 @@ The special group name "VV" is a fallback connector, not a real consonant:
   * --vv: each pure vowel is its own transition target, producing pairwise
     VV aliases such as "a ai".
 
-Several [VOWEL] rows may share the same first field (the actual vowel ``v``)
-while listing different CVs.  The parser treats their CV lists as one logical
+Several rows in [VOWEL] or [CONSONANT] may share the same first field while
+listing different CVs.  The parser treats each group's CV lists as one logical
 row from the first occurrence onward.  The effective presamp copy merges those
 rows, while the generator keeps the original first-appearance token order for
-``--order vowel``.
+``--order vowel`` and ``--order consonant``.
 """
 
 from __future__ import annotations
@@ -136,17 +136,80 @@ def _merge_duplicate_vowel_lines(lines: list[str]) -> list[str]:
     return result
 
 
+def _merge_duplicate_consonant_lines(lines: list[str]) -> list[str]:
+    """Merge [CONSONANT] rows with the same trigger group name.
+
+    The first row keeps its position and fields after the CV list; later rows
+    with the same group name contribute their CVs in first-appearance order.
+    """
+
+    in_consonant = False
+    first_index: Dict[str, int] = {}
+    counts: Dict[str, int] = {}
+    merged_tokens: Dict[str, list[str]] = {}
+    parsed: Dict[int, tuple[str, list[str]]] = {}
+    for index, raw in enumerate(lines):
+        stripped = raw.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_consonant = stripped[1:-1].strip().upper() == "CONSONANT"
+            continue
+        if (
+            not in_consonant
+            or not stripped
+            or stripped.startswith((";", "#"))
+            or "=" not in stripped
+        ):
+            continue
+        parts = stripped.split("=")
+        if len(parts) < 2:
+            continue
+        key = parts[0].strip()
+        cv_list = [item.strip() for item in parts[1].split(",") if item.strip()]
+        if not key or not cv_list:
+            continue
+        parsed[index] = (key, parts)
+        counts[key] = counts.get(key, 0) + 1
+        if key not in first_index:
+            first_index[key] = index
+            merged_tokens[key] = []
+        seen = set(merged_tokens[key])
+        for token in cv_list:
+            if token not in seen:
+                merged_tokens[key].append(token)
+                seen.add(token)
+
+    if not any(count > 1 for count in counts.values()):
+        return list(lines)
+
+    result: list[str] = []
+    for index, raw in enumerate(lines):
+        info = parsed.get(index)
+        if info is None:
+            result.append(raw)
+            continue
+        key, parts = info
+        if index != first_index[key]:
+            continue
+        if counts[key] == 1:
+            result.append(raw)
+            continue
+        rebuilt = [parts[0], ",".join(merged_tokens[key]), *parts[2:]]
+        result.append("=".join(rebuilt))
+    return result
+
+
 def _effective_presamp_text(text: str, vv_tokens: Tuple[str, ...]) -> str:
     """Return a copy with the fallback VV line inserted/replaced or removed.
 
-    Existing input files are never modified.  Repeated [VOWEL] rows with the
-    same first field are merged with their CV lists unioned.  For --vv, the
-    special VV CONSONANT group is removed from the effective copy so presamp
-    uses the pairwise VV aliases we generate.  For --no-vv, it is
-    inserted/replaced with the discovered pure-vowel tokens.
+    Existing input files are never modified.  Repeated rows in [VOWEL] or
+    [CONSONANT] with the same first field are merged with their CV lists
+    unioned.  For --vv, the special VV CONSONANT group is removed from the
+    effective copy so presamp uses the pairwise VV aliases we generate.  For
+    --no-vv, it is inserted/replaced with the discovered pure-vowel tokens.
     """
 
     lines = _merge_duplicate_vowel_lines(text.splitlines())
+    lines = _merge_duplicate_consonant_lines(lines)
     consonant_header = None
     for index, raw in enumerate(lines):
         stripped = raw.strip()
@@ -229,7 +292,10 @@ def parse_presamp(text: str, *, generate_vv: bool = False) -> PhonemeModel:
             raise PresampError(f"[CONSONANT] 行缺少辅音组名或 CV 列表：{line}")
         if name not in raw_consonant_cv:
             raw_consonants.append(name)
-            raw_consonant_cv[name] = cv_list
+            raw_consonant_cv[name] = ()
+        raw_consonant_cv[name] = tuple(
+            dict.fromkeys((*raw_consonant_cv[name], *cv_list))
+        )
         if name.upper() == FALLBACK_VV_NAME:
             continue
         for token in cv_list:

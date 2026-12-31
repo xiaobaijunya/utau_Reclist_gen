@@ -183,13 +183,13 @@ def ordered_tokens_for(model: PhonemeModel, order: str) -> list[str]:
     if order == "consonant":
         result: list[str] = []
         seen: set[str] = set()
-        for group, cv_list in model.consonant_tokens.items():
-            if group.upper() == "VV":
-                continue
-            for token in cv_list:
-                if token in model.token_vowel and token not in seen:
-                    seen.add(token)
-                    result.append(token)
+        # Use the flattened encounter order of the original [CONSONANT] rows.
+        # Merging duplicate group rows must not move their later CVs ahead of
+        # tokens from other groups that appeared between the duplicates.
+        for token in model.consonant_cv_tokens:
+            if token in model.token_vowel and token not in seen:
+                seen.add(token)
+                result.append(token)
         return result
     return []
 
