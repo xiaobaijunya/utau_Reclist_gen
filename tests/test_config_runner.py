@@ -67,6 +67,8 @@ class ConfigRunnerTests(unittest.TestCase):
         self.assertIn("--preset", args)
         self.assertIn(cfg["order"], args)
         self.assertNotIn("--time-limit", args)
+        self.assertFalse(cfg["end_cvr_as_cv"])
+        self.assertNotIn("--end-cvr-as-cv", args)
 
     def test_frozen_default_config_sits_beside_the_exe(self):
         fake_exe = Path(tempfile.gettempdir()) / "发给别人的文件夹" / "按配置生成.exe"
@@ -120,6 +122,78 @@ class ConfigRunnerTests(unittest.TestCase):
             )
             with self.assertRaises(run_config.ConfigError):
                 run_config.read_config(bad)
+
+    def test_end_cvr_as_cv_config_runs_end_to_end(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
+            base = Path(tmp)
+            path = base / "end_cv.txt"
+            path.write_text(
+                "\n".join(
+                    [
+                        "预设 = simplified",
+                        "字数 = 3",
+                        "VV模式 = novv",
+                        "排列顺序 = random",
+                        "算法 = normal",
+                        "搜索次数 = 2",
+                        "结尾CVR当普通CV = true",
+                        "输出目录 = end_out",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            cfg = run_config.read_config(path)
+            self.assertTrue(cfg["end_cvr_as_cv"])
+            self.assertIn("--end-cvr-as-cv", run_config.build_arguments(cfg))
+
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                code = run_config.main([str(path)])
+            self.assertEqual(code, 0, output.getvalue())
+            folder = base / "end_out"
+            report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["end_cvr_as_cv"])
+            self.assertEqual(report["coverage"]["end_cv"], 0)
+            self.assertEqual(report["coverage"]["plain_cv"], report["required"]["plain_cv"])
+            aliases = [
+                line.split("=", 1)[1].rsplit(",", 1)[0]
+                for line in (folder / "oto.ini").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertFalse(any(alias.endswith("_R") for alias in aliases))
+            self.assertIn("结尾CVR：当普通CV使用", output.getvalue())
+            self.assertIn("CV_R 0", output.getvalue())
+
+    def test_end_cvr_as_cv_config_aliases_and_conflicts(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
+            base = Path(tmp)
+            for index, key in enumerate(
+                ("结尾CVR当普通CV", "把结尾CVR看作CV", "end_cvr_as_cv")
+            ):
+                path = base / f"alias_{index}.txt"
+                path.write_text(f"{key} = true\n", encoding="utf-8")
+                cfg = run_config.read_config(path)
+                self.assertTrue(cfg["end_cvr_as_cv"])
+
+            conflict = base / "conflict.txt"
+            conflict.write_text(
+                "结尾CVR当普通CV = true\n补齐结尾CVR = true\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(run_config.ConfigError, "不能同时"):
+                run_config.read_config(conflict)
+
+            global_path = base / "global.txt"
+            global_path.write_text(
+                "\n".join(
+                    [
+                        "算法 = global",
+                        "结尾CVR当普通CV = true",
+                        "时间上限 = 30",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            global_cfg = run_config.read_config(global_path)
+            self.assertIn("--end-cvr-as-cv", run_config.build_arguments(global_cfg))
 
     def test_normal_config_runs_end_to_end(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:

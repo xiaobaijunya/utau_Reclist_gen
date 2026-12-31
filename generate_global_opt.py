@@ -35,6 +35,7 @@ def main(argv=None) -> int:
             restarts=args.restarts,
             seed=args.seed,
             order=args.order,
+            end_cvr_as_cv=args.end_cvr_as_cv,
         )
         solved = solve_global_milp(
             model,
@@ -53,6 +54,8 @@ def main(argv=None) -> int:
     if not args.quiet:
         report = bundle.report
         print(f"求解状态：{solved.status}；证明全局最优：{'是' if solved.proven_optimal else '否'}")
+        if config.end_cvr_as_cv:
+            print("结尾CVR：当普通CV使用，行尾直接生成普通 CV 别名，不再生成 CV_R/CVR")
         print(
             f"普通算法：{solved.normal_rows} 行 -> MILP 可行解：{report['total_rows']} 行"
             f"（节省 {solved.rows_saved} 行）"

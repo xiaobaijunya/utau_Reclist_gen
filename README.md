@@ -7,9 +7,12 @@
 
 旧的 2.x 版本保存在 `1.0` 分支。
 
+> **v1.1.2 更新：** 新增“结尾CVR当普通CV”选项，普通与全局算法均支持。行尾可
+> 直接生成普通 CV 别名，不再生成 CV_R/CVR；默认关闭，旧配置行为不变。
+
 ## 直接使用：Windows 免安装 EXE（推荐给普通用户）
 
-到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.1-Windows-x64.zip`，解压整个文件夹后即可使用，
+到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.2-Windows-x64.zip`，解压整个文件夹后即可使用，
 **不需要安装 Python 或联网**：
 
 | 程序 | 用途 |
@@ -70,6 +73,7 @@ VV模式 = novv
 算法 = normal
 搜索次数 = 24
 随机种子 = 20261226
+结尾CVR当普通CV = false
 补齐开头CV = false
 补齐结尾CVR = false
 时间上限 = 120
@@ -92,12 +96,14 @@ VV模式 = novv
 | `VV模式` | `vv`（逐对 VV）/ `novv`（VV 兜底） |
 | `排列顺序` | `random` / `vowel` / `consonant` |
 | `算法` | `normal`（普通）/ `global`（HiGHS 全局最优） |
+| `结尾CVR当普通CV` | `true` = 行尾直接生成普通 CV 别名，不再生成 CV_R/CVR；`false` = 保持 CVR 结尾，默认关闭 |
 | `补齐开头CV`、`补齐结尾CVR` | `true` / `false`，仅普通算法支持 |
 | `时间上限`、`线程数` | 仅 `算法 = global` 使用，时间单位为秒 |
 | `输出目录` | 相对配置文件所在目录，或绝对路径 |
 
 可选高级键：`预设文件 = 路径`（自定义 presamp）、`基础表 = 路径`（仅普通算法）。
 全局最优路径不支持 `补齐开头CV`、`补齐结尾CVR` 或 `基础表`，配置为 true/非空会明确报错。
+`结尾CVR当普通CV = true` 与 `补齐结尾CVR = true` 互相冲突，配置会明确报错。
 
 也可以命令行调用配置运行器：
 
@@ -140,6 +146,8 @@ python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/f
 --order MODE                     random 乱序 / vowel 按 [VOWEL] 顺序 / consonant 按 [CONSONANT] 顺序，默认 random
 --cover-start-cv                 可选：补齐全部 -CV 开头别名，默认关闭
 --cover-end-cv                   可选：补齐全部非纯元音的 CV_R 结尾别名，默认关闭
+--end-cvr-as-cv / --no-end-cvr-as-cv
+                                 是否把行尾 CVR 当普通 CV；开启后不再生成 CV_R/CVR，默认关闭
 --restarts N                     独立启发式尝试次数，默认 24
 --seed N                         固定随机种子，默认 20261226
 --quiet                          只输出错误信息，默认关闭
@@ -170,6 +178,10 @@ python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/f
 `[起点, 终点]` 两个音素，所以每行最多覆盖 `floor((L+1)/3)` 个这样的终点。
 再与普通 CV、过渡、`-C` 起始、纯元音 `-V` 起始及 VR 的下界取最大值。
 
+启用 `结尾CVR当普通CV` 后，行尾不再产出 `CV_R`，而是直接产出普通 CV，因此
+普通 CV 的每行容量从 `L-2` 提高到 `L-1`（一行开头仍只能产出一个 `-CV`）。
+默认关闭时，下界公式和输出都与旧版一致。
+
 下界和分项计数写入 `report.json` 的 `mathematical_reference`。使用基础表时该字段
 为 `null`，终端会说明暂无适用的严格下界。生成耗时从进入生成入口开始，计到全部
 文件写出完成；全局最优路径也额外输出总耗时。
@@ -183,6 +195,10 @@ python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/f
   `VV=纯元音列表=0` 的 `presamp_effective.ini`。
 - `--vv` 生成逐对 `V token`，并从有效 presamp 副本中移除 `VV=` 兜底行。
 - 行首和行尾默认就是 R/空白边界，不需要也不应显式写边界 `_R`；VR 由行尾隐式 R 生成。
+- 默认行尾的最后一个非开头音素生成 `CV_R`（CVR）。设置“结尾CVR当普通CV”（或
+  `--end-cvr-as-cv`）后，行尾改为直接生成该音素的普通 `CV` 别名，`oto.ini` 中
+  不再出现任何 `CV_R`；这一处理也适用于行内 `R` 后的片段结尾。VR 和 `-CV`
+  仍照常生成，因此普通算法和全局算法都支持该选项。
 - 可选边界补行只在需要时使用行内 `R` 分隔片段，仍不以 `R` 开头或结尾。
 - 可选边界补行不再用无关的 `a` 填满每行；只写必要的 `-CV` 起点和 `CV_R` 终点，
   最后一行因此可以短于 `L`。需覆盖终点时，每段至少需要两个音素，其中前一个是
@@ -203,11 +219,12 @@ python -X utf8 generate_global_opt.py `
   --time-limit 60 --threads 8 --output-dir output/global_l3_vv
 ```
 
-全局路径沿用普通路径的预设、VV、长度、顺序等参数，但当前只支持：
+全局路径沿用普通路径的预设、VV、长度、顺序等参数，当前支持与限制如下：
 
-- 核心覆盖；
+- 仅核心覆盖；
 - 无基础表；
 - 无可选边界补行；
+- 可将结尾 CVR 当普通 CV（`--end-cvr-as-cv` 或配置 `结尾CVR当普通CV = true`）；
 - 无显式 R 的完整核心行；
 - 顺序模式的前缀行固定不优化。
 

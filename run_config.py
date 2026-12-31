@@ -38,6 +38,7 @@ DEFAULTS = {
     "seed": 20261226,
     "cover_start_cv": False,
     "cover_end_cv": False,
+    "end_cvr_as_cv": False,
     "time_limit": 120.0,
     "threads": 8,
     "output_dir": "output/config_run",
@@ -73,6 +74,15 @@ KEY_ALIASES = {
     "补齐开头cv": "cover_start_cv",
     "cover_end_cv": "cover_end_cv",
     "补齐结尾cvr": "cover_end_cv",
+    "end_cvr_as_cv": "end_cvr_as_cv",
+    "treat_end_cvr_as_cv": "end_cvr_as_cv",
+    "结尾cvr当普通cv": "end_cvr_as_cv",
+    "结尾cvr当cv": "end_cvr_as_cv",
+    "结尾cvr算cv": "end_cvr_as_cv",
+    "结尾cvr算作cv": "end_cvr_as_cv",
+    "把结尾cvr看作cv": "end_cvr_as_cv",
+    "把结尾cvr当作cv": "end_cvr_as_cv",
+    "结尾cvr按cv处理": "end_cvr_as_cv",
     "time_limit": "time_limit",
     "时间上限": "time_limit",
     "threads": "threads",
@@ -204,7 +214,13 @@ def read_config(path: str | Path) -> dict:
             result[key] = _parse_order(value, line_number)
         elif key == "solver":
             result[key] = _parse_solver(value, line_number)
-        elif key in {"cover_start_cv", "cover_end_cv", "quiet", "milp_output"}:
+        elif key in {
+            "cover_start_cv",
+            "cover_end_cv",
+            "end_cvr_as_cv",
+            "quiet",
+            "milp_output",
+        }:
             result[key] = _parse_bool(value, line_number)
         elif key in {"length", "restarts", "seed", "threads"}:
             result[key] = _parse_int(value, key, line_number)
@@ -223,6 +239,11 @@ def read_config(path: str | Path) -> dict:
         raise ConfigError("线程数至少为 1。")
     if result["time_limit"] <= 0:
         raise ConfigError("时间上限必须大于 0。")
+    if result["end_cvr_as_cv"] and result["cover_end_cv"]:
+        raise ConfigError(
+            "“结尾CVR当普通CV”与“补齐结尾CVR”不能同时设为 true："
+            "前者不再生成 CVR，后者要求补齐 CVR。"
+        )
     if result["solver"] == "global" and (result["cover_start_cv"] or result["cover_end_cv"] or result["base"]):
         raise ConfigError("全局最优路径不支持补齐CV、补齐CVR或基础表。")
 
@@ -256,6 +277,8 @@ def build_arguments(config: dict) -> list[str]:
         args += ["--preset", config["preset"]]
     if config["quiet"]:
         args.append("--quiet")
+    if config["end_cvr_as_cv"]:
+        args.append("--end-cvr-as-cv")
     if config["solver"] == "normal":
         if config["cover_start_cv"]:
             args.append("--cover-start-cv")
@@ -318,6 +341,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 print(f"输出目录：{config['output_dir']}")
                 print(f"运行日志：{log_path}")
+                if config["end_cvr_as_cv"]:
+                    print("结尾CVR：当普通CV使用，行尾直接生成普通 CV 别名，不再生成 CV_R/CVR")
                 if config["solver"] == "global":
                     print(
                         f"求解上限：{config['time_limit']:g} 秒，"

@@ -23,6 +23,10 @@ VV模式 = novv
 搜索次数 = 24
 随机种子 = 20261226
 
+# 结尾CVR怎么处理：false = 行尾生成 CV_R（CVR）；true = 把行尾当普通CV，不再生成CVR
+# 普通和全局算法都支持；不能同时开启“补齐结尾CVR”
+结尾CVR当普通CV = false
+
 # 仅普通算法支持的可选边界补全
 补齐开头CV = false
 补齐结尾CVR = false

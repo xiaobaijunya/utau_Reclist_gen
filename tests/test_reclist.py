@@ -135,6 +135,42 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("a R", implicit_aliases)
         self.assertIn("a_R", implicit_aliases)
 
+    def test_end_cvr_as_cv_emits_plain_aliases_without_cvr(self):
+        rows = [["a", "ba", "bi", "a", "R", "i", "bi"]]
+        cov = scan_coverage(rows, self.model, end_cvr_as_cv=True)
+        self.assertEqual(cov.start_cv, {"a", "i"})
+        self.assertEqual(cov.plain_cv, {"ba", "bi", "a"})
+        self.assertEqual(cov.end_cv, set())
+        self.assertEqual(cov.vr, {"a", "i"})
+        aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                rows, self.model, end_cvr_as_cv=True
+            )
+        }
+        self.assertIn("a", aliases)
+        self.assertIn("bi", aliases)
+        self.assertNotIn("a_R", aliases)
+        self.assertNotIn("bi_R", aliases)
+
+        # A one-token R-separated segment is only a -CV start, not also a CV.
+        singleton = scan_coverage([["ba", "R", "i"]], self.model, end_cvr_as_cv=True)
+        self.assertEqual(singleton.start_cv, {"ba", "i"})
+        self.assertEqual(singleton.plain_cv, set())
+        self.assertEqual(singleton.end_cv, set())
+
+        implicit = scan_coverage([["ba", "a"]], self.model, end_cvr_as_cv=True)
+        self.assertEqual(implicit.plain_cv, {"a"})
+        self.assertEqual(implicit.end_cv, set())
+        implicit_aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                [["ba", "a"]], self.model, end_cvr_as_cv=True
+            )
+        }
+        self.assertIn("a", implicit_aliases)
+        self.assertNotIn("a_R", implicit_aliases)
+
 
 class SolverTests(unittest.TestCase):
     @classmethod
@@ -201,6 +237,15 @@ class SolverTests(unittest.TestCase):
             both["constraints"]["optional_end_cv"],
             {"required": 393, "capacity_per_row": 3, "row_lower_bound": 131},
         )
+        ending_as_cv = row_lower_bound_reference(
+            self.simplified,
+            GenerationConfig(length=8, end_cvr_as_cv=True),
+        )
+        self.assertEqual(ending_as_cv["rows_lower_bound"], 63)
+        self.assertEqual(
+            ending_as_cv["constraints"]["plain_cv"],
+            {"required": 405, "capacity_per_row": 7, "row_lower_bound": 58},
+        )
 
     def test_simplified_core_beats_legacy_and_is_complete(self):
         result = generate_reclist(
@@ -239,6 +284,76 @@ class SolverTests(unittest.TestCase):
             load_presamp(SIMPLIFIED), GenerationConfig(length=8, restarts=4)
         )
         self.assertGreater(result.report["total_rows"], no_vv.report["total_rows"])
+
+    def test_end_cvr_as_cv_uses_plain_aliases_and_never_emits_cvr(self):
+        baseline = generate_reclist(
+            self.simplified, GenerationConfig(length=8, restarts=4)
+        )
+        result = generate_reclist(
+            self.simplified,
+            GenerationConfig(length=8, restarts=4, end_cvr_as_cv=True),
+        )
+        self._assert_core(self.simplified, result)
+        self.assertTrue(result.report["end_cvr_as_cv"])
+        self.assertEqual(result.coverage.end_cv, set())
+        self.assertEqual(result.coverage.plain_cv, set(self.simplified.tokens))
+        entries = build_oto_entries(
+            result.rows, self.simplified, end_cvr_as_cv=True
+        )
+        aliases = {alias for _filename, alias, _values in entries}
+        self.assertFalse(any(alias.endswith("_R") for alias in aliases))
+        self.assertTrue(set(self.simplified.tokens) <= aliases)
+        for token in self.simplified.pure_tokens:
+            self.assertIn("- " + token, aliases)
+        self.assertLess(
+            result.report["total_rows"], baseline.report["total_rows"]
+        )
+        lower_bound = result.report["mathematical_reference"]["rows_lower_bound"]
+        self.assertEqual(lower_bound, 63)
+        self.assertLessEqual(lower_bound, result.report["total_rows"])
+
+    def test_end_cvr_as_cv_works_with_start_boundaries_and_base_rows(self):
+        result = generate_reclist(
+            self.simplified,
+            GenerationConfig(
+                length=8,
+                restarts=3,
+                cover_start_cv=True,
+                end_cvr_as_cv=True,
+            ),
+        )
+        self._assert_core(self.simplified, result, allow_multi_r=True)
+        self.assertEqual(result.coverage.start_cv, set(self.simplified.tokens))
+        self.assertEqual(result.coverage.end_cv, set())
+        aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                result.rows, self.simplified, end_cvr_as_cv=True
+            )
+        }
+        self.assertFalse(any(alias.endswith("_R") for alias in aliases))
+
+        base = result.rows[:10]
+        from_base = generate_reclist(
+            self.simplified,
+            GenerationConfig(length=8, restarts=3, end_cvr_as_cv=True),
+            base_rows=base,
+        )
+        self.assertEqual(from_base.rows[:10], base)
+        self._assert_core(self.simplified, from_base)
+        self.assertEqual(from_base.coverage.end_cv, set())
+
+    def test_end_cvr_as_cv_conflicts_with_cover_end_cv(self):
+        with self.assertRaises(ValueError):
+            generate_reclist(
+                self.simplified,
+                GenerationConfig(
+                    length=8,
+                    restarts=1,
+                    cover_end_cv=True,
+                    end_cvr_as_cv=True,
+                ),
+            )
 
     def test_vowel_order_prefix_then_random_supplement(self):
         model = load_presamp(SIMPLIFIED)

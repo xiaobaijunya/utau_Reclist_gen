@@ -38,6 +38,55 @@ class GlobalMilpTests(unittest.TestCase):
                 model, GenerationConfig(length=3, cover_start_cv=True), time_limit=1.0
             )
 
+    def test_end_cvr_as_cv_is_modeled_and_emits_no_cvr(self):
+        from reclist_optimizer import build_oto_entries
+
+        model = parse_presamp(
+            "\n".join(
+                [
+                    "[VOWEL]",
+                    "a=a=a,ba=100",
+                    "i=i=i,bi=100",
+                    "[CONSONANT]",
+                    "b=ba,bi=0",
+                ]
+            )
+        )
+        solved = solve_global_milp(
+            model,
+            GenerationConfig(length=3, restarts=8, end_cvr_as_cv=True),
+            time_limit=10.0,
+            threads=1,
+        )
+        self.assertTrue(solved.proven_optimal)
+        report = solved.result.report
+        self.assertTrue(report["end_cvr_as_cv"])
+        self.assertEqual(report["total_rows"], solved.total_dual_row_bound)
+        cov = scan_coverage(
+            solved.result.rows, model, end_cvr_as_cv=True
+        )
+        self.assertEqual(cov.plain_cv, set(model.tokens))
+        self.assertEqual(cov.end_cv, set())
+        aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                solved.result.rows, model, end_cvr_as_cv=True
+            )
+        }
+        self.assertTrue(set(model.tokens) <= aliases)
+        self.assertFalse(any(alias.endswith("_R") for alias in aliases))
+
+    def test_end_cvr_as_cv_conflicts_with_cover_end_cv(self):
+        model = parse_presamp("[VOWEL]\na=a=a,ba=100\n[CONSONANT]\nb=ba=0\n")
+        with self.assertRaises(ValueError):
+            solve_global_milp(
+                model,
+                GenerationConfig(
+                    length=3, cover_end_cv=True, end_cvr_as_cv=True
+                ),
+                time_limit=1.0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

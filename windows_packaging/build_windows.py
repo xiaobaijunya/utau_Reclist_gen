@@ -302,6 +302,7 @@ def _run_smoke_tests(exes: dict[str, Path]) -> None:
                     "排列顺序 = random",
                     "算法 = normal",
                     "搜索次数 = 2",
+                    "结尾CVR当普通CV = true",
                     "输出目录 = out_normal",
                     "静默 = false",
                 ]
@@ -319,6 +320,16 @@ def _run_smoke_tests(exes: dict[str, Path]) -> None:
         for marker in ("读取配置：", "运行日志：", "已生成：", "数学最优参考", "生成耗时："):
             if marker not in normal_log:
                 raise SystemExit(f"普通算法的 log.txt 缺少 {marker!r}：\n{normal_log}")
+        normal_oto = (base / "out_normal" / "oto.ini").read_text(encoding="utf-8")
+        if (
+            not normal_report.get("end_cvr_as_cv")
+            or normal_report["coverage"]["end_cv"] != 0
+            or any(
+                line.split("=", 1)[1].split(",", 1)[0].endswith("_R")
+                for line in normal_oto.splitlines()
+            )
+        ):
+            raise SystemExit("普通算法未正确启用“结尾CVR当普通CV”或仍生成了 CV_R。")
         print(
             f"普通算法：{normal_report['total_rows']} 行；"
             f"下界 {normal_report['mathematical_reference']['rows_lower_bound']} 行"
@@ -335,6 +346,7 @@ def _run_smoke_tests(exes: dict[str, Path]) -> None:
                     "算法 = global",
                     "时间上限 = 12",
                     "线程数 = 4",
+                    "结尾CVR当普通CV = true",
                     "输出目录 = out_global",
                     "静默 = false",
                 ]
@@ -352,6 +364,16 @@ def _run_smoke_tests(exes: dict[str, Path]) -> None:
         for marker in ("读取配置：", "求解上限：", "求解状态：", "生成耗时："):
             if marker not in global_log:
                 raise SystemExit(f"全局算法的 log.txt 缺少 {marker!r}：\n{global_log}")
+        global_oto = (base / "out_global" / "oto.ini").read_text(encoding="utf-8")
+        if (
+            not global_report.get("end_cvr_as_cv")
+            or global_report["coverage"]["end_cv"] != 0
+            or any(
+                line.split("=", 1)[1].split(",", 1)[0].endswith("_R")
+                for line in global_oto.splitlines()
+            )
+        ):
+            raise SystemExit("全局算法未正确启用“结尾CVR当普通CV”或仍生成了 CV_R。")
         print(
             f"全局算法（内置 HiGHS）：{global_report['total_rows']} 行，"
             f"求解状态 {global_report.get('milp_status', '已输出')}"

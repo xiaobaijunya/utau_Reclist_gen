@@ -93,7 +93,10 @@ def write_generation_outputs(
         for row in result.rows:
             handle.write("_" + "_".join(row) + "\n")
 
-    entries = build_oto_entries(result.rows, model)
+    end_cvr_as_cv = bool(result.report.get("end_cvr_as_cv", False))
+    entries = build_oto_entries(
+        result.rows, model, end_cvr_as_cv=end_cvr_as_cv
+    )
     with oto_path.open("w", encoding="utf-8", newline="\n") as handle:
         for filename, alias, values in entries:
             handle.write(f"{filename}={alias},{values}\n")

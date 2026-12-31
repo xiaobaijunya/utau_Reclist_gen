@@ -69,6 +69,7 @@ def _build_model(
     prefix: list[list[str]],
     prefix_cov: Coverage,
     upper_suffix_rows: int,
+    end_cvr_as_cv: bool = False,
 ):
     V = list(model.vowels)
     vi = {v: i for i, v in enumerate(V)}
@@ -160,12 +161,17 @@ def _build_model(
         for w in avail[c]:
             co[y[v, c, w]] += 1
         add_row(co, 1, np.inf)
-    # Each uncovered ordinary CV must be an interior target token.
+    # Each uncovered ordinary CV needs an interior target token, plus a final
+    # target token when ending CVRs are counted as ordinary CVs.
     for (c, w), count in buckets.items():
         co = defaultdict(float)
         for s in range(k - 1):
             for v in V:
                 co[x[s, v, c, w]] += 1
+        if end_cvr_as_cv:
+            # The final token now produces a plain CV alias instead of CV_R.
+            for v in V:
+                co[y[v, c, w]] += 1
         add_row(co, count, np.inf)
     # Implicit ending R: last token vowel must cover each missing VR.
     for w in need_vr:
@@ -239,6 +245,7 @@ def _reconstruct(
     idx,
     avail,
     length,
+    end_cvr_as_cv: bool = False,
 ) -> list[list[str]]:
     x, _y, st = idx
     k = length - 1
@@ -309,9 +316,12 @@ def _reconstruct(
     for i, path in enumerate(paths):
         for s, (c, w) in enumerate(path[:-1]):
             occurrences[c, w].append((i, s + 1))
-        # Last token is not an interior plain CV; choose any representative.
         c, w = path[-1]
-        rows[i][-1] = next(t for t in model.groups[c] if model.token_vowel[t] == w)
+        if end_cvr_as_cv:
+            occurrences[c, w].append((i, length - 1))
+        else:
+            # Last token is only an ending CVR; choose any representative.
+            rows[i][-1] = next(t for t in model.groups[c] if model.token_vowel[t] == w)
     for (c, w), spots in occurrences.items():
         bucket_tokens = [t for t in model.groups[c] if model.token_vowel[t] == w]
         needed = [t for t in bucket_tokens if t not in prefix_cov.plain_cv]
@@ -333,19 +343,28 @@ def solve_global_milp(
     threads: int = 8,
     output_flag: bool = False,
 ) -> GlobalSolveResult:
+    config.validate()
     if config.cover_start_cv or config.cover_end_cv:
         raise ValueError("MILP 全局路径当前只支持默认核心覆盖，不支持可选边界补行。")
     if config.order not in ("random", "vowel", "consonant"):
         raise ValueError("不支持 order。")
     start_time = time.perf_counter()
+    end_cvr_as_cv = config.end_cvr_as_cv
     prefix = [] if config.order == "random" else _ordered_prefix_rows(
-        model, config, scan_coverage([], model)
+        model,
+        config,
+        scan_coverage([], model, end_cvr_as_cv=end_cvr_as_cv),
     )
-    prefix_cov = scan_coverage(prefix, model)
+    prefix_cov = scan_coverage(prefix, model, end_cvr_as_cv=end_cvr_as_cv)
     suffix = _heuristic_warm_start(model, config, prefix, prefix_cov)
     normal_rows = len(prefix) + len(suffix)
     cols, costs, rows, idx, avail = _build_model(
-        model, config.length, prefix, prefix_cov, len(suffix)
+        model,
+        config.length,
+        prefix,
+        prefix_cov,
+        len(suffix),
+        end_cvr_as_cv=end_cvr_as_cv,
     )
     sol0 = _warm_vector(cols, idx, model, suffix, config.length - 1)
     status, objective, info, values = _run_highs(
@@ -361,11 +380,19 @@ def solve_global_milp(
         primal = len(suffix)
     else:
         final_rows = _reconstruct(
-            model, prefix, prefix_cov, values, cols, idx, avail, config.length
+            model,
+            prefix,
+            prefix_cov,
+            values,
+            cols,
+            idx,
+            avail,
+            config.length,
+            end_cvr_as_cv=end_cvr_as_cv,
         )
         if len(final_rows) - len(prefix) != primal:
             raise RuntimeError("MILP 重建行数与求解目标不一致。")
-    coverage = scan_coverage(final_rows, model)
+    coverage = scan_coverage(final_rows, model, end_cvr_as_cv=end_cvr_as_cv)
     if not _core_is_complete(model, coverage):
         raise RuntimeError("MILP 重建录音表未通过核心覆盖校验。")
     dual = float(info.mip_dual_bound)
@@ -379,6 +406,7 @@ def solve_global_milp(
         "solver": "highs_milp_global",
         "cover_start_cv": False,
         "cover_end_cv": False,
+        "end_cvr_as_cv": end_cvr_as_cv,
         "restarts": config.restarts,
         "seed": config.seed,
         "normal_rows": normal_rows,

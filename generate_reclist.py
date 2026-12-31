@@ -54,6 +54,17 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--cover-start-cv", action="store_true", help="可选：强制补齐所有 -CV 开头别名（会增加行数）。")
     parser.add_argument("--cover-end-cv", action="store_true", help="可选：强制补齐所有非纯元音的 CV_R 结尾别名（会增加行数）。")
+    parser.add_argument(
+        "--end-cvr-as-cv",
+        "--treat-end-cvr-as-cv",
+        dest="end_cvr_as_cv",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "是否把行尾 CVR 当普通 CV：开启后行尾直接生成普通 CV 别名，"
+            "不再生成 CV_R（CVR）；默认关闭。不能与 --cover-end-cv 同时开启。"
+        ),
+    )
     parser.add_argument("--restarts", type=int, default=24, help="启发式搜索的独立尝试次数（默认 24）。")
     parser.add_argument("--seed", type=int, default=20261226, help="随机种子，固定后结果可复现。")
     parser.add_argument("--quiet", action="store_true", help="只输出错误信息。")
@@ -74,6 +85,7 @@ def main(argv=None) -> int:
             restarts=args.restarts,
             seed=args.seed,
             order=args.order,
+            end_cvr_as_cv=args.end_cvr_as_cv,
         )
         result = generate_reclist(model, config, base_rows=base_rows)
         bundle = write_generation_outputs(
@@ -101,6 +113,8 @@ def main(argv=None) -> int:
                 f"VV 模式：不生成逐对 VV，加入兜底组 VV={','.join(rep['vv_tokens'])}；"
                 "纯元音的 -V 开头仍为必保项"
             )
+        if rep.get("end_cvr_as_cv"):
+            print("结尾CVR：当普通CV使用，行尾直接生成普通 CV 别名，不再生成 CV_R/CVR")
         print(
             f"录音行：{rep['total_rows']}（基础 {rep['base_rows']}，"
             f"本次生成 {rep['generated_rows']}；其中边界可选补行 {rep['optional_boundary_rows']}）"

@@ -9,6 +9,10 @@ The default objective covers:
 Optional post-passes can also require every "- CV" start and/or every
 non-pure CV_R ending.  The optional passes append rows with internal R
 separators and never alter base rows or core rows.
+
+By default every non-initial segment ending produces CVR (``CV_R``).  The
+optional ``end_cvr_as_cv`` mode instead makes that ending a normal CV alias
+and emits no CVR at all.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ class GenerationConfig:
     restarts: int = 24
     seed: int = 20261226
     order: str = "random"
+    end_cvr_as_cv: bool = False
 
     def validate(self) -> None:
         if self.length < 3:
@@ -38,6 +43,11 @@ class GenerationConfig:
             raise ValueError("restarts 至少为 1。")
         if self.order not in {"random", "vowel", "consonant"}:
             raise ValueError("order 必须是 random、vowel 或 consonant。")
+        if self.end_cvr_as_cv and self.cover_end_cv:
+            raise ValueError(
+                "“结尾CVR当普通CV”和“补齐结尾CVR”不能同时开启："
+                "前者不生成 CVR，后者要求补齐 CVR。"
+            )
 
 
 @dataclass
@@ -111,11 +121,12 @@ def row_lower_bound_reference(
     pure = set(model.pure_tokens)
     actual_groups = set(model.actual_groups)
     optional_boundaries = config.cover_start_cv or config.cover_end_cv
+    plain_capacity = length - 1 if config.end_cvr_as_cv else length - 2
     if optional_boundaries:
         segments_per_row = (length + 1) // 2
         ending_segments_per_row = (length + 1) // 3
         requirements = {
-            "plain_cv": (len(model.tokens), length - 2),
+            "plain_cv": (len(model.tokens), plain_capacity),
             "transitions": (len(model.vowels) * len(model.classes), length - 1),
             "core_actual_starts": (len(actual_groups), 1),
             "core_pure_starts": (len(pure), segments_per_row),
@@ -141,7 +152,7 @@ def row_lower_bound_reference(
         } & actual_groups
         start_requirements = len(pure) + len(actual_groups - groups_covered_by_pure)
         requirements = {
-            "plain_cv": (len(model.tokens), length - 2),
+            "plain_cv": (len(model.tokens), plain_capacity),
             "transitions": (len(model.vowels) * len(model.classes), length - 1),
             "starts": (start_requirements, 1),
             "vr": (len(model.vowels), 1),
@@ -246,6 +257,7 @@ def _greedy_attempt(
     missing_c = [g for g in model.actual_groups if g not in initial.start_c]
     missing_pure = [t for t in model.pure_tokens if t not in initial.start_cv]
     missing_vr = set(model.vowels) - initial.vr
+    final_counts_as_plain = config.end_cvr_as_cv
     rows: list[list[str]] = []
 
     def missing_count() -> int:
@@ -316,18 +328,19 @@ def _greedy_attempt(
         for position in range(1, length):
             internal = position <= length - 2
             final = position == length - 1
+            counts_as_plain = internal or (final and final_counts_as_plain)
             target = choose(
                 tokens,
                 lambda token: (
                     edge_weight * ((current_vowel, onset_of[token]) in remaining_edges)
-                    + plain_weight * (internal and token not in plain_covered)
+                    + plain_weight * (counts_as_plain and token not in plain_covered)
                     + state_weight * rem_by_vowel[token_vowel[token]]
                     + (1e7 if final and token_vowel[token] in missing_vr else 0)
                 ),
             )
             row.append(target)
             take_edge(current_vowel, target)
-            if internal:
+            if counts_as_plain:
                 plain_covered.add(target)
             current_vowel = token_vowel[target]
             if final:
@@ -345,13 +358,16 @@ def _pad_normal(row: list[str], length: int, filler: str) -> list[str]:
 
 
 def _complete_core_fallback(
-    model: PhonemeModel, rows: list[list[str]], length: int
+    model: PhonemeModel,
+    rows: list[list[str]],
+    length: int,
+    end_cvr_as_cv: bool = False,
 ) -> None:
     """Guaranteed, intentionally simple completion used only if heuristics fail."""
 
     filler = model.tokens[0]
     while True:
-        coverage = scan_coverage(rows, model)
+        coverage = scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
         plain, transitions, start_c, start_pure, vr = _missing_components(model, coverage)
         if not (plain or transitions or start_c or start_pure or vr):
             return
@@ -382,12 +398,13 @@ def _append_boundary_rows(
     length: int,
     cover_start: bool,
     cover_end: bool,
+    end_cvr_as_cv: bool = False,
 ) -> None:
     if not (cover_start or cover_end):
         return
     end_targets = [t for t in model.tokens if t not in set(model.pure_tokens)]
     while True:
-        coverage = scan_coverage(rows, model)
+        coverage = scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
         missing_start = (
             [t for t in model.tokens if t not in coverage.start_cv] if cover_start else []
         )
@@ -433,18 +450,23 @@ def generate_reclist(
 ) -> GenerationResult:
     config = config or GenerationConfig()
     config.validate()
+    end_cvr_as_cv = config.end_cvr_as_cv
     base = [list(row) for row in (base_rows or [])]
     for index, row in enumerate(base, 1):
         if not row or row[0] == "R" or row[-1] == "R":
             raise ValueError(f"基础行第 {index} 行不能为空，也不能以 R 开头或结尾。")
     # Validate and count base rows even when the solver adds no rows.
-    base_coverage = scan_coverage(base, model)
+    base_coverage = scan_coverage(
+        base, model, end_cvr_as_cv=end_cvr_as_cv
+    )
     base_row_count = len(base)
     rows = list(base)
 
     if not _core_is_complete(model, base_coverage):
         prefix_rows = _ordered_prefix_rows(model, config, base_coverage)
-        prefix_coverage = scan_coverage(base + prefix_rows, model)
+        prefix_coverage = scan_coverage(
+            base + prefix_rows, model, end_cvr_as_cv=end_cvr_as_cv
+        )
         best_rows: list[list[str]] | None = None
         for attempt in range(config.restarts):
             extra, complete, _missing = _greedy_attempt(
@@ -458,13 +480,19 @@ def generate_reclist(
                 best_rows = candidate
         if best_rows is None:
             rows.extend(prefix_rows)
-            _complete_core_fallback(model, rows, config.length)
+            _complete_core_fallback(
+                model, rows, config.length, end_cvr_as_cv=end_cvr_as_cv
+            )
         else:
             rows.extend(best_rows)
         # Safety net: verifies the actual UTAU alias rules rather than only
         # trusting the planner's incremental counters.
-        if not _core_is_complete(model, scan_coverage(rows, model)):
-            _complete_core_fallback(model, rows, config.length)
+        if not _core_is_complete(
+            model, scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
+        ):
+            _complete_core_fallback(
+                model, rows, config.length, end_cvr_as_cv=end_cvr_as_cv
+            )
     else:
         # Base rows already cover core; only optional boundary passes may run.
         rows = list(base)
@@ -476,8 +504,9 @@ def generate_reclist(
         config.length,
         config.cover_start_cv,
         config.cover_end_cv,
+        end_cvr_as_cv=end_cvr_as_cv,
     )
-    coverage = scan_coverage(rows, model)
+    coverage = scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
     if not _core_is_complete(model, coverage):
         raise AssertionError("内部错误：最终核心覆盖仍未满足，请保留输入文件并反馈。")
     if config.cover_start_cv and not (set(model.tokens) <= coverage.start_cv):
@@ -486,6 +515,8 @@ def generate_reclist(
         targets = set(model.tokens) - set(model.pure_tokens)
         if not (targets <= coverage.end_cv):
             raise AssertionError("内部错误：CV_R 完整覆盖未满足。")
+    if end_cvr_as_cv and coverage.end_cv:
+        raise AssertionError("内部错误：结尾 CVR 当 CV 时不应再生成 CV_R。")
 
     mathematical_reference = (
         row_lower_bound_reference(model, config) if base_row_count == 0 else None
@@ -494,6 +525,7 @@ def generate_reclist(
         "length": config.length,
         "cover_start_cv": config.cover_start_cv,
         "cover_end_cv": config.cover_end_cv,
+        "end_cvr_as_cv": end_cvr_as_cv,
         "restarts": config.restarts,
         "seed": config.seed,
         "order": config.order,

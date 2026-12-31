@@ -18,7 +18,19 @@ class Coverage:
     vr: set[str]
 
 
-def scan_coverage(rows: Iterable[list[str] | tuple[str, ...]], model: PhonemeModel) -> Coverage:
+def scan_coverage(
+    rows: Iterable[list[str] | tuple[str, ...]],
+    model: PhonemeModel,
+    *,
+    end_cvr_as_cv: bool = False,
+) -> Coverage:
+    """Scan generated aliases.
+
+    By default a non-initial token at the end of a row/R-separated segment
+    produces a ``CV_R`` (CVR) alias.  With ``end_cvr_as_cv`` it produces the
+    ordinary ``CV`` alias instead and no CVR alias is counted.
+    """
+
     start_cv: set[str] = set()
     plain_cv: set[str] = set()
     end_cv: set[str] = set()
@@ -41,7 +53,10 @@ def scan_coverage(rows: Iterable[list[str] | tuple[str, ...]], model: PhonemeMod
                 if i == 0 and model.onset_of[phone] in actual:
                     start_c.add(model.onset_of[phone])
             elif i == n - 1 or nxt == "R":
-                end_cv.add(phone)
+                if end_cvr_as_cv:
+                    plain_cv.add(phone)
+                else:
+                    end_cv.add(phone)
             else:
                 plain_cv.add(phone)
             if nxt == "R":
@@ -57,7 +72,12 @@ def scan_coverage(rows: Iterable[list[str] | tuple[str, ...]], model: PhonemeMod
     return Coverage(start_cv, plain_cv, end_cv, start_c, transitions, vr)
 
 
-def build_oto_entries(rows: Iterable[list[str] | tuple[str, ...]], model: PhonemeModel):
+def build_oto_entries(
+    rows: Iterable[list[str] | tuple[str, ...]],
+    model: PhonemeModel,
+    *,
+    end_cvr_as_cv: bool = False,
+):
     """Return ordered unique (filename, alias, pipe-values) entries.
 
     The emitted alias set and ordering follow the original Rec_oto routine,
@@ -87,7 +107,7 @@ def build_oto_entries(rows: Iterable[list[str] | tuple[str, ...]], model: Phonem
             if i == 0 or phones[i - 1] == "R":
                 alias = "- " + phone
             elif i == n - 1 or phones[i + 1] == "R":
-                alias = phone + "_R"
+                alias = phone if end_cvr_as_cv else phone + "_R"
             else:
                 alias = phone
             emit(filename, alias, f"{i},{i},{i},{i},{i}")
