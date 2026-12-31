@@ -19,12 +19,17 @@ import numpy as np
 
 from reclist_optimizer import GenerationConfig, scan_coverage
 from reclist_optimizer.coverage import Coverage
+from reclist_optimizer.exclusions import (
+    build_exclusion_report,
+    resolve_excluded_transitions,
+)
 from reclist_optimizer.presamp import PhonemeModel
 from reclist_optimizer.solver import (
     GenerationResult,
     _core_is_complete,
     _greedy_attempt,
     _ordered_prefix_rows,
+    _required_transitions,
 )
 
 
@@ -48,13 +53,18 @@ def _heuristic_warm_start(
     config: GenerationConfig,
     prefix: list[list[str]],
     prefix_cov: Coverage,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[list[str]]:
     """Return the best normal-heuristic supplement for a valid upper bound."""
 
     best: list[list[str]] | None = None
     for attempt in range(config.restarts):
         extra, complete, _missing = _greedy_attempt(
-            model, config, prefix_cov, config.seed + attempt * 1_000_003
+            model,
+            config,
+            prefix_cov,
+            config.seed + attempt * 1_000_003,
+            excluded_transitions,
         )
         if complete and (best is None or len(extra) < len(best)):
             best = extra
@@ -70,12 +80,13 @@ def _build_model(
     prefix_cov: Coverage,
     upper_suffix_rows: int,
     end_cvr_as_cv: bool = False,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
 ):
     V = list(model.vowels)
     vi = {v: i for i, v in enumerate(V)}
     C = list(model.classes)
     k = length - 1
-    need_t = {(v, c) for v in V for c in C} - prefix_cov.transitions
+    need_t = _required_transitions(model, excluded_transitions) - prefix_cov.transitions
     uncovered = [t for t in model.tokens if t not in prefix_cov.plain_cv]
     buckets = Counter((model.onset_of[t], model.token_vowel[t]) for t in uncovered)
     need_c = [g for g in model.actual_groups if g not in prefix_cov.start_c]
@@ -350,13 +361,26 @@ def solve_global_milp(
         raise ValueError("不支持 order。")
     start_time = time.perf_counter()
     end_cvr_as_cv = config.end_cvr_as_cv
+    excluded_transitions = resolve_excluded_transitions(model, config.excluded_vc)
     prefix = [] if config.order == "random" else _ordered_prefix_rows(
         model,
         config,
-        scan_coverage([], model, end_cvr_as_cv=end_cvr_as_cv),
+        scan_coverage(
+            [],
+            model,
+            end_cvr_as_cv=end_cvr_as_cv,
+            excluded_transitions=excluded_transitions,
+        ),
     )
-    prefix_cov = scan_coverage(prefix, model, end_cvr_as_cv=end_cvr_as_cv)
-    suffix = _heuristic_warm_start(model, config, prefix, prefix_cov)
+    prefix_cov = scan_coverage(
+        prefix,
+        model,
+        end_cvr_as_cv=end_cvr_as_cv,
+        excluded_transitions=excluded_transitions,
+    )
+    suffix = _heuristic_warm_start(
+        model, config, prefix, prefix_cov, excluded_transitions
+    )
     normal_rows = len(prefix) + len(suffix)
     cols, costs, rows, idx, avail = _build_model(
         model,
@@ -365,6 +389,7 @@ def solve_global_milp(
         prefix_cov,
         len(suffix),
         end_cvr_as_cv=end_cvr_as_cv,
+        excluded_transitions=excluded_transitions,
     )
     sol0 = _warm_vector(cols, idx, model, suffix, config.length - 1)
     status, objective, info, values = _run_highs(
@@ -392,8 +417,13 @@ def solve_global_milp(
         )
         if len(final_rows) - len(prefix) != primal:
             raise RuntimeError("MILP 重建行数与求解目标不一致。")
-    coverage = scan_coverage(final_rows, model, end_cvr_as_cv=end_cvr_as_cv)
-    if not _core_is_complete(model, coverage):
+    coverage = scan_coverage(
+        final_rows,
+        model,
+        end_cvr_as_cv=end_cvr_as_cv,
+        excluded_transitions=excluded_transitions,
+    )
+    if not _core_is_complete(model, coverage, excluded_transitions):
         raise RuntimeError("MILP 重建录音表未通过核心覆盖校验。")
     dual = float(info.mip_dual_bound)
     if not math.isfinite(dual):
@@ -424,6 +454,13 @@ def solve_global_milp(
         "solve_seconds": round(time.perf_counter() - start_time, 2),
         "mip_nodes": int(info.mip_node_count),
         "mip_gap": float(info.mip_gap),
+        "excluded_vc": build_exclusion_report(
+            model, config.excluded_vc, excluded_transitions, final_rows
+        ),
+        "required_transitions_vc_vv": len(
+            _required_transitions(model, excluded_transitions)
+        ),
+        "transitions_before_exclusion": len(model.vowels) * len(model.classes),
         "coverage": {
             "plain_cv": len(coverage.plain_cv),
             "transitions_vc_vv": len(coverage.transitions),
@@ -440,6 +477,7 @@ def solve_global_milp(
         generated_row_count=len(final_rows),
         coverage=coverage,
         report=report,
+        excluded_transitions=excluded_transitions,
     )
     return GlobalSolveResult(
         result=result,

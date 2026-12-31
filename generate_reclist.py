@@ -13,6 +13,7 @@ from reclist_optimizer import (
     PresampError,
     generate_reclist,
     load_presamp,
+    split_exclusion_rules,
 )
 from reclist_optimizer.pipeline import write_generation_outputs
 from reclist_optimizer.solver import read_base_reclist
@@ -67,6 +68,17 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--restarts", type=int, default=24, help="启发式搜索的独立尝试次数（默认 24）。")
     parser.add_argument("--seed", type=int, default=20261226, help="随机种子，固定后结果可复现。")
+    parser.add_argument(
+        "--exclude-vc",
+        action="append",
+        default=[],
+        metavar="规则",
+        help=(
+            "不要求、也不输出指定的 VC/VV 衔接；可重复，或在一项中用逗号分隔。"
+            "写法：V:元音名、C:辅音组名，或直接写「元音名 辅音组名」（也可用 = 分隔）。"
+            "例：--exclude-vc V:aap --exclude-vc C:p --exclude-vc 'aap p'。"
+        ),
+    )
     parser.add_argument("--quiet", action="store_true", help="只输出错误信息。")
     return parser
 
@@ -78,6 +90,7 @@ def main(argv=None) -> int:
     try:
         model = load_presamp(presamp_path, generate_vv=args.vv)
         base_rows = read_base_reclist(args.base, model) if args.base else None
+        excluded_vc = split_exclusion_rules(args.exclude_vc)
         config = GenerationConfig(
             length=args.length,
             cover_start_cv=args.cover_start_cv,
@@ -86,6 +99,7 @@ def main(argv=None) -> int:
             seed=args.seed,
             order=args.order,
             end_cvr_as_cv=args.end_cvr_as_cv,
+            excluded_vc=excluded_vc,
         )
         result = generate_reclist(model, config, base_rows=base_rows)
         bundle = write_generation_outputs(
@@ -115,6 +129,13 @@ def main(argv=None) -> int:
             )
         if rep.get("end_cvr_as_cv"):
             print("结尾CVR：当普通CV使用，行尾直接生成普通 CV 别名，不再生成 CV_R/CVR")
+        excluded = rep.get("excluded_vc", {})
+        if excluded.get("pair_count"):
+            print(
+                f"排除VC/VV：{excluded['pair_count']} 个组合不再要求、不写入 oto.ini；"
+                f"为覆盖普通 CV 等目标，录音行内必要时仍可能包含其中 "
+                f"{excluded['incidental_pair_count']} 个相邻组合。"
+            )
         print(
             f"录音行：{rep['total_rows']}（基础 {rep['base_rows']}，"
             f"本次生成 {rep['generated_rows']}；其中边界可选补行 {rep['optional_boundary_rows']}）"

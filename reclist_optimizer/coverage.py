@@ -23,6 +23,7 @@ def scan_coverage(
     model: PhonemeModel,
     *,
     end_cvr_as_cv: bool = False,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
 ) -> Coverage:
     """Scan generated aliases.
 
@@ -38,6 +39,7 @@ def scan_coverage(
     transitions: set[tuple[str, str]] = set()
     vr: set[str] = set()
     actual = set(model.actual_groups)
+    excluded = set(excluded_transitions)
     for row in rows:
         phones = list(row)
         n = len(phones)
@@ -68,7 +70,9 @@ def scan_coverage(
         for i in range(n - 1):
             left, right = phones[i], phones[i + 1]
             if left != "R" and right != "R":
-                transitions.add((model.token_vowel[left], model.onset_of[right]))
+                pair = (model.token_vowel[left], model.onset_of[right])
+                if pair not in excluded:
+                    transitions.add(pair)
     return Coverage(start_cv, plain_cv, end_cv, start_c, transitions, vr)
 
 
@@ -77,6 +81,7 @@ def build_oto_entries(
     model: PhonemeModel,
     *,
     end_cvr_as_cv: bool = False,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
 ):
     """Return ordered unique (filename, alias, pipe-values) entries.
 
@@ -89,6 +94,7 @@ def build_oto_entries(
 
     seen: set[str] = set()
     result = []
+    excluded = set(excluded_transitions)
 
     def emit(filename, alias, values):
         if alias not in seen:
@@ -123,7 +129,13 @@ def build_oto_entries(
                 if left != "R":
                     emit(filename, model.token_vowel[left] + " R", values)
             else:
-                emit(filename, model.token_vowel[left] + " " + model.onset_of[right], values)
+                pair = (model.token_vowel[left], model.onset_of[right])
+                if pair not in excluded:
+                    emit(
+                        filename,
+                        model.token_vowel[left] + " " + model.onset_of[right],
+                        values,
+                    )
 
         for i in range(n - 1):
             left, right = phones[i], phones[i + 1]
@@ -131,6 +143,8 @@ def build_oto_entries(
                 continue
             right_onset = "R" if right == "R" else model.onset_of[right]
             values = f"{i}00,{i}00,{i}00,{i}00,{i}00"
+            if right != "R" and (model.token_vowel[left], right_onset) in excluded:
+                continue
             emit(filename, model.token_vowel[left] + " " + right_onset, values)
 
         # The boundary after the last token is an implicit R.  Materialise its

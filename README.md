@@ -7,13 +7,14 @@
 
 旧的 2.x 版本保存在 `1.0` 分支。
 
-> **v1.1.4 更新：** 自动合并 presamp.ini 中第一个字段相同的重复 `[VOWEL]` 和
-> `[CONSONANT]` 行，补齐对应的模型分组，同时保持按 VOWEL / CONSONANT 顺序生成时
-> 原始音素的先后次序。v1.1.2 的“结尾CVR当普通CV”选项继续保留。
+> **v1.1.5 更新：** 可通过配置或 `--exclude-vc` 排除指定的 VC/VV 衔接：
+> 支持按 V 名、按 C 组名或精确到一对排除；被排除项不再作为覆盖目标，也不写入
+> `oto.ini`，但普通 CV 等目标仍照常生成。自动合并重复 `[VOWEL]` / `[CONSONANT]`
+> 行的功能和“结尾CVR当普通CV”选项继续保留。
 
 ## 直接使用：Windows 免安装 EXE（推荐给普通用户）
 
-到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.4-Windows-x64.zip`，解压整个文件夹后即可使用，
+到 GitHub Releases 下载 `UTAU-Reclist-Generator-v1.1.5-Windows-x64.zip`，解压整个文件夹后即可使用，
 **不需要安装 Python 或联网**：
 
 | 程序 | 用途 |
@@ -27,12 +28,8 @@
 [`windows_packaging/打包版使用说明.txt`](windows_packaging/打包版使用说明.txt)（Release 包中名为
 `先读我-使用说明.txt`）。
 
-GitHub 上传接口会过滤 Release 附件里的中文名，所以**单独下载**时，两个 EXE 的附件名是
-`UTAU-Reclist-Gen-Windows-x64.exe`（生成器）和 `Check-Presamp-Windows-x64.exe`（检查器），
-页面用中文标签显示；二进制内容与 ZIP 里的中文名 EXE 相同。推荐直接下载免安装 ZIP。
-
 > 这些 EXE 未做代码签名，首次运行可能出现 Windows SmartScreen 提示。请仅从本仓库 Releases
-> 下载，并可用随附的 `SHA256SUMS.txt` 校验文件；不要把“关闭杀毒软件”当作运行条件。
+> 下载；不要把“关闭杀毒软件”当作运行条件。
 
 ## 环境与安装
 
@@ -75,6 +72,8 @@ VV模式 = novv
 搜索次数 = 24
 随机种子 = 20261226
 结尾CVR当普通CV = false
+# 可选：V:aap / C:p / aap p；逗号分隔
+排除VC =
 补齐开头CV = false
 补齐结尾CVR = false
 时间上限 = 120
@@ -149,6 +148,7 @@ python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/f
 --cover-end-cv                   可选：补齐全部非纯元音的 CV_R 结尾别名，默认关闭
 --end-cvr-as-cv / --no-end-cvr-as-cv
                                  是否把行尾 CVR 当普通 CV；开启后不再生成 CV_R/CVR，默认关闭
+--exclude-vc RULE                可选：不要求、也不输出指定 VC/VV 衔接；可重复或用逗号分隔
 --restarts N                     独立启发式尝试次数，默认 24
 --seed N                         固定随机种子，默认 20261226
 --quiet                          只输出错误信息，默认关闭
@@ -205,6 +205,45 @@ python -X utf8 generate_reclist.py --base base_reclist.txt --output-dir output/f
   最后一行因此可以短于 `L`。需覆盖终点时，每段至少需要两个音素，其中前一个是
   结构上必需的起点，优先复用仍缺少的 `-CV` 目标，否则复用该终点本身，不再插入
   与覆盖无关的占位音。
+
+### 排除指定的 VC/VV 衔接
+
+普通算法和全局算法都支持排除指定过渡。配置文件中写 `排除VC`，命令行对应
+`--exclude-vc`。规则可重复，也可以用英文逗号、中文逗号或分号分隔：
+
+```ini
+# aap 到所有 C（包括 VV 兜底组/逐对 VV）
+排除VC = V:aap
+
+# 所有 V 到 p 组
+排除VC = C:p
+
+# 只排除 aap 到 p 这一对
+排除VC = aap p
+```
+
+- `V:aap`：按 `[VOWEL]` 的**首字段**选择 V 名，排除该 V 到所有 C 类别的衔接，
+  包括 `VV` 兜底组，以及 `vv` 模式下以纯元音命名的类别。
+- `C:p`：按 C 组名排除所有 V 到该组的衔接。`novv` 模式的兜底组写 `C:VV`；
+  `vv` 模式没有 `VV` 类别，纯元音类别使用具体音素名，例如 `C:a`。
+- `aap p`：只排除这一对；写到配置文件时也可以写成 `aap=p`。
+- 精确规则的 V 侧同样是 `[VOWEL]` 首字段，不是任意一个 CV token。写错 V 名或
+  C 组名会直接报错，并提示可用名称。
+
+排除采用“软排除”，规则是：
+
+- 被排除的衔接不再属于必须覆盖的 VC/VV 目标，也不计入覆盖率和数学参考下界；
+- 这些衔接不会写入 `oto.ini`；
+- 普通 CV、`-CV`、`CV_R`、`-C`、`VR` 仍按原规则生成，相关 token 不会一起消失；
+- 为了生成普通 CV 等目标，录音行里仍然**可能**出现这个相邻组合，但它只作为行内
+  副产物，不会作为被排除的 VC/VV 别名输出。因此录音行数不一定减少，减少的是
+  必须寻找的衔接目标和对应的 oto 别名。
+
+`report.json` 的 `excluded_vc` 会记录实际规则、展开后的全部 `(V, C)` 组合，以及
+哪些组合仍作为行内相邻副产物出现；`required.transitions_vc_vv` 是排除后的目标数，
+`required.transitions_before_exclusion` 是排除前的总数。基础表、顺序模式和
+`结尾CVR当普通CV` 都可以与排除同时使用；基础表中已有的被排除衔接也只是保留录音
+行，不会在 `oto.ini` 中生成对应别名。
 
 ### 重复的 [VOWEL] / [CONSONANT] 行
 

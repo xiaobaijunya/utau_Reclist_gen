@@ -9,7 +9,12 @@ from pathlib import Path
 
 from generate_reclist import PRESETS, make_parser
 from global_opt import solve_global_milp
-from reclist_optimizer import GenerationConfig, PresampError, load_presamp
+from reclist_optimizer import (
+    GenerationConfig,
+    PresampError,
+    load_presamp,
+    split_exclusion_rules,
+)
 from reclist_optimizer.pipeline import write_generation_outputs
 
 
@@ -30,12 +35,14 @@ def main(argv=None) -> int:
     presamp_path = args.presamp if args.presamp is not None else PRESETS[args.preset]
     try:
         model = load_presamp(presamp_path, generate_vv=args.vv)
+        excluded_vc = split_exclusion_rules(args.exclude_vc)
         config = GenerationConfig(
             length=args.length,
             restarts=args.restarts,
             seed=args.seed,
             order=args.order,
             end_cvr_as_cv=args.end_cvr_as_cv,
+            excluded_vc=excluded_vc,
         )
         solved = solve_global_milp(
             model,
@@ -56,6 +63,13 @@ def main(argv=None) -> int:
         print(f"求解状态：{solved.status}；证明全局最优：{'是' if solved.proven_optimal else '否'}")
         if config.end_cvr_as_cv:
             print("结尾CVR：当普通CV使用，行尾直接生成普通 CV 别名，不再生成 CV_R/CVR")
+        excluded = report.get("excluded_vc", {})
+        if excluded.get("pair_count"):
+            print(
+                f"排除VC/VV：{excluded['pair_count']} 个组合不再要求、不写入 oto.ini；"
+                f"为覆盖普通 CV 等目标，录音行内必要时仍可能包含其中 "
+                f"{excluded['incidental_pair_count']} 个相邻组合。"
+            )
         print(
             f"普通算法：{solved.normal_rows} 行 -> MILP 可行解：{report['total_rows']} 行"
             f"（节省 {solved.rows_saved} 行）"

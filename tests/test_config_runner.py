@@ -195,6 +195,73 @@ class ConfigRunnerTests(unittest.TestCase):
             global_cfg = run_config.read_config(global_path)
             self.assertIn("--end-cvr-as-cv", run_config.build_arguments(global_cfg))
 
+    def test_excluded_vc_config_aliases_and_end_to_end(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
+            base = Path(tmp)
+            presamp = base / "tiny.ini"
+            presamp.write_text(
+                "\n".join(
+                    [
+                        "[VOWEL]",
+                        "aap=aap=ba,ca,pa=100",
+                        "i=i=i,bi=100",
+                        "[CONSONANT]",
+                        "b=ba,bi=0",
+                        "p=pa=0",
+                        "c=ca=0",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            for index, key in enumerate(
+                ("排除VC", "排除VC衔接", "排除VC/VV", "exclude_vc")
+            ):
+                path = base / f"alias_{index}.txt"
+                path.write_text(f"{key} = V:aap, C:p\n", encoding="utf-8")
+                cfg = run_config.read_config(path)
+                self.assertEqual(cfg["excluded_vc"], "V:aap, C:p")
+                args = run_config.build_arguments(cfg)
+                self.assertIn("--exclude-vc", args)
+                self.assertEqual(
+                    args[args.index("--exclude-vc") + 1], "V:aap, C:p"
+                )
+
+            path = base / "exclude_run.txt"
+            path.write_text(
+                "\n".join(
+                    [
+                        "预设文件 = tiny.ini",
+                        "字数 = 4",
+                        "VV模式 = novv",
+                        "排列顺序 = random",
+                        "算法 = normal",
+                        "搜索次数 = 8",
+                        "排除VC = V:aap, C:p",
+                        "输出目录 = excluded_out",
+                        "静默 = true",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                code = run_config.main([str(path)])
+            self.assertEqual(code, 0, output.getvalue())
+            folder = base / "excluded_out"
+            report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["excluded_vc"]["rules"], ["V:aap", "C:p"])
+            self.assertEqual(report["excluded_vc"]["pair_count"], 5)
+            self.assertEqual(report["required"]["transitions_vc_vv"], 3)
+            self.assertEqual(report["coverage"]["plain_cv"], 5)
+            aliases = {
+                line.split("=", 1)[1].split(",", 1)[0]
+                for line in (folder / "oto.ini").read_text(encoding="utf-8").splitlines()
+            }
+            for alias in ("aap b", "aap p", "aap c", "aap VV", "i p"):
+                self.assertNotIn(alias, aliases)
+            for token in ("ba", "ca", "pa", "bi", "i"):
+                self.assertIn(token, aliases)
+
     def test_normal_config_runs_end_to_end(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as tmp:
             base = Path(tmp)

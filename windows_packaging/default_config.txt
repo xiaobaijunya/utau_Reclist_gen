@@ -27,6 +27,11 @@ VV模式 = novv
 # 普通和全局算法都支持；不能同时开启“补齐结尾CVR”
 结尾CVR当普通CV = false
 
+# 可选：不要求、也不输出指定的 VC/VV 衔接；多项用逗号分隔
+# V:aap = 排除 aap 到所有 C（含 VV）；C:p = 排除所有 V 到 p；aap p = 只排除这一对
+# 普通 CV、-CV、CV_R、-C、VR 仍照常生成；录音行必要时仍可能含这些相邻组合
+# 排除VC = V:aap, C:p
+
 # 仅普通算法支持的可选边界补全
 补齐开头CV = false
 补齐结尾CVR = false

@@ -39,6 +39,7 @@ DEFAULTS = {
     "cover_start_cv": False,
     "cover_end_cv": False,
     "end_cvr_as_cv": False,
+    "excluded_vc": "",
     "time_limit": 120.0,
     "threads": 8,
     "output_dir": "output/config_run",
@@ -83,6 +84,13 @@ KEY_ALIASES = {
     "把结尾cvr看作cv": "end_cvr_as_cv",
     "把结尾cvr当作cv": "end_cvr_as_cv",
     "结尾cvr按cv处理": "end_cvr_as_cv",
+    "exclude_vc": "excluded_vc",
+    "excluded_vc": "excluded_vc",
+    "排除vc": "excluded_vc",
+    "排除vc衔接": "excluded_vc",
+    "排除vc/vv": "excluded_vc",
+    "排除vcvv": "excluded_vc",
+    "排除过渡": "excluded_vc",
     "time_limit": "time_limit",
     "时间上限": "time_limit",
     "threads": "threads",
@@ -226,7 +234,7 @@ def read_config(path: str | Path) -> dict:
             result[key] = _parse_int(value, key, line_number)
         elif key == "time_limit":
             result[key] = _parse_float(value, key, line_number)
-        elif key in {"presamp", "base"}:
+        elif key in {"presamp", "base", "excluded_vc"}:
             result[key] = value or None
         else:
             result[key] = value
@@ -279,6 +287,8 @@ def build_arguments(config: dict) -> list[str]:
         args.append("--quiet")
     if config["end_cvr_as_cv"]:
         args.append("--end-cvr-as-cv")
+    if config["excluded_vc"]:
+        args += ["--exclude-vc", config["excluded_vc"]]
     if config["solver"] == "normal":
         if config["cover_start_cv"]:
             args.append("--cover-start-cv")
@@ -343,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"运行日志：{log_path}")
                 if config["end_cvr_as_cv"]:
                     print("结尾CVR：当普通CV使用，行尾直接生成普通 CV 别名，不再生成 CV_R/CVR")
+                if config["excluded_vc"]:
+                    print(f"排除VC/VV：{config['excluded_vc']}")
                 if config["solver"] == "global":
                     print(
                         f"求解上限：{config['time_limit']:g} 秒，"

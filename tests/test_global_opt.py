@@ -87,6 +87,62 @@ class GlobalMilpTests(unittest.TestCase):
                 time_limit=1.0,
             )
 
+    def test_excluded_transitions_are_not_required_or_emitted(self):
+        from reclist_optimizer import build_oto_entries, resolve_excluded_transitions
+
+        model = parse_presamp(
+            "\n".join(
+                [
+                    "[VOWEL]",
+                    "aap=aap=ba,ca,pa=100",
+                    "i=i=i,bi=100",
+                    "[CONSONANT]",
+                    "b=ba,bi=0",
+                    "p=pa=0",
+                    "c=ca=0",
+                ]
+            )
+        )
+        rules = ("V:aap", "C:p")
+        solved = solve_global_milp(
+            model,
+            GenerationConfig(
+                length=4, restarts=8, excluded_vc=rules
+            ),
+            time_limit=10.0,
+            threads=1,
+        )
+        excluded = resolve_excluded_transitions(model, rules)
+        required = {(v, c) for v in model.vowels for c in model.classes}
+        self.assertTrue(solved.proven_optimal)
+        self.assertEqual(solved.result.excluded_transitions, excluded)
+        self.assertEqual(
+            solved.result.coverage.transitions, required - excluded
+        )
+        self.assertEqual(solved.result.coverage.plain_cv, set(model.tokens))
+        self.assertEqual(
+            solved.result.report["required_transitions_vc_vv"],
+            len(required - excluded),
+        )
+        self.assertEqual(
+            solved.result.report["excluded_vc"]["pair_count"], 5
+        )
+        self.assertIn(
+            ("aap", "VV"), set(map(tuple, solved.result.report["excluded_vc"]["pairs"]))
+        )
+        aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                solved.result.rows,
+                model,
+                excluded_transitions=solved.result.excluded_transitions,
+            )
+        }
+        for vowel, cls in excluded:
+            self.assertNotIn(f"{vowel} {cls}", aliases)
+        for token in model.tokens:
+            self.assertIn(token, aliases)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -9,9 +9,12 @@ from reclist_optimizer import (
     build_oto_entries,
     generate_reclist,
     load_presamp,
+    parse_exclusion_rule,
     parse_presamp,
+    resolve_excluded_transitions,
     row_lower_bound_reference,
     scan_coverage,
+    split_exclusion_rules,
 )
 from reclist_optimizer.solver import ordered_tokens_for, read_base_reclist
 
@@ -19,6 +22,17 @@ from reclist_optimizer.solver import ordered_tokens_for, read_base_reclist
 ROOT = Path(__file__).resolve().parents[1]
 SIMPLIFIED = ROOT / "risku简化版presamp.ini"
 OPTIMIZED = ROOT / "risku优化版presamp.ini"
+TINY_EXCLUSION_PRESAMP = "\n".join(
+    [
+        "[VOWEL]",
+        "aap=aap=ba,ca,pa=100",
+        "i=i=i,bi=100",
+        "[CONSONANT]",
+        "b=ba,bi=0",
+        "p=pa=0",
+        "c=ca=0",
+    ]
+)
 
 
 class PresampTests(unittest.TestCase):
@@ -267,6 +281,162 @@ class CoverageTests(unittest.TestCase):
         }
         self.assertIn("a", implicit_aliases)
         self.assertNotIn("a_R", implicit_aliases)
+
+
+class ExclusionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = parse_presamp(TINY_EXCLUSION_PRESAMP)
+        cls.pairwise = parse_presamp(TINY_EXCLUSION_PRESAMP, generate_vv=True)
+
+    def test_rules_expand_by_v_by_c_and_exact_pair(self):
+        rules = split_exclusion_rules(["V:aap，C:p", "aap=c", "aap c"])
+        self.assertEqual(rules, ("V:aap", "C:p", "aap=c", "aap c"))
+        self.assertEqual(parse_exclusion_rule("V:aap"), ("v", "aap", ""))
+        self.assertEqual(parse_exclusion_rule("C:p"), ("c", "p", ""))
+        self.assertEqual(parse_exclusion_rule("aap=c"), ("pair", "aap", "c"))
+        self.assertEqual(parse_exclusion_rule("aap c"), ("pair", "aap", "c"))
+
+        excluded = resolve_excluded_transitions(
+            self.model, ("V:aap", "C:p", "aap c")
+        )
+        expected = {
+            ("aap", cls) for cls in self.model.classes
+        } | {("i", "p")}
+        self.assertEqual(excluded, expected)
+        self.assertIn(("aap", "VV"), excluded)
+        self.assertEqual(
+            resolve_excluded_transitions(self.model, "aap=p"),
+            {("aap", "p")},
+        )
+        self.assertEqual(
+            resolve_excluded_transitions(self.model, "C:VV"),
+            {("aap", "VV"), ("i", "VV")},
+        )
+
+        # Pairwise VV has no fallback VV class; pure-vowel classes use token names.
+        self.assertEqual(
+            resolve_excluded_transitions(self.pairwise, "C:i"),
+            {("aap", "i"), ("i", "i")},
+        )
+        with self.assertRaisesRegex(ValueError, "没有.*V 名|不存在"):
+            resolve_excluded_transitions(self.model, "V:missing")
+        with self.assertRaisesRegex(ValueError, "不存在"):
+            resolve_excluded_transitions(self.model, "C:missing")
+        with self.assertRaisesRegex(ValueError, "不存在"):
+            resolve_excluded_transitions(self.pairwise, "C:VV")
+        with self.assertRaisesRegex(ValueError, "无法解析"):
+            parse_exclusion_rule("not-a-rule")
+
+    def test_scan_and_oto_ignore_excluded_pairs_but_keep_cv(self):
+        rows = [["ba", "i", "bi"], ["ba", "ca", "pa"]]
+        excluded = {("aap", "VV"), ("aap", "c")}
+        all_coverage = scan_coverage(rows, self.model)
+        filtered_coverage = scan_coverage(
+            rows, self.model, excluded_transitions=excluded
+        )
+        self.assertEqual(
+            all_coverage.transitions - filtered_coverage.transitions, excluded
+        )
+        self.assertEqual(filtered_coverage.plain_cv, all_coverage.plain_cv)
+        self.assertEqual(filtered_coverage.vr, all_coverage.vr)
+
+        aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                rows, self.model, excluded_transitions=excluded
+            )
+        }
+        self.assertNotIn("aap VV", aliases)
+        self.assertNotIn("aap c", aliases)
+        self.assertIn("aap p", aliases)
+        self.assertIn("i", aliases)
+        self.assertIn("ca", aliases)
+
+    def test_generation_drops_excluded_targets_and_aliases_not_plain_cv(self):
+        rules = ("V:aap", "C:p")
+        result = generate_reclist(
+            self.model,
+            GenerationConfig(
+                length=4, restarts=8, excluded_vc=rules
+            ),
+        )
+        excluded = resolve_excluded_transitions(self.model, rules)
+        required = {(v, c) for v in self.model.vowels for c in self.model.classes}
+        self.assertEqual(result.excluded_transitions, excluded)
+        self.assertEqual(result.coverage.plain_cv, set(self.model.tokens))
+        self.assertEqual(result.coverage.transitions, required - excluded)
+        self.assertEqual(
+            result.report["required"]["transitions_vc_vv"],
+            len(required - excluded),
+        )
+        self.assertEqual(
+            result.report["required"]["transitions_before_exclusion"],
+            len(required),
+        )
+        self.assertEqual(result.report["excluded_vc"]["rules"], list(rules))
+        self.assertEqual(result.report["excluded_vc"]["pair_count"], 5)
+        aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                result.rows,
+                self.model,
+                excluded_transitions=result.excluded_transitions,
+            )
+        }
+        for token in self.model.tokens:
+            self.assertIn(token, aliases)
+        for vowel, cls in excluded:
+            self.assertNotIn(f"{vowel} {cls}", aliases)
+        self.assertIn("i VV", aliases)
+        report = result.report["excluded_vc"]
+        self.assertLessEqual(
+            report["incidental_pair_count"], report["pair_count"]
+        )
+        self.assertEqual(
+            {tuple(pair) for pair in report["incidental_pairs"]}
+            - set(excluded),
+            set(),
+        )
+
+    def test_excluded_outgoing_includes_pairwise_vv_class(self):
+        rules = ("V:aap",)
+        result = generate_reclist(
+            self.pairwise,
+            GenerationConfig(length=4, restarts=6, excluded_vc=rules),
+        )
+        excluded = resolve_excluded_transitions(self.pairwise, rules)
+        self.assertEqual(
+            excluded, {("aap", cls) for cls in self.pairwise.classes}
+        )
+        self.assertIn(("aap", "i"), excluded)
+        self.assertEqual(result.coverage.plain_cv, set(self.pairwise.tokens))
+        aliases = {
+            alias
+            for _filename, alias, _values in build_oto_entries(
+                result.rows,
+                self.pairwise,
+                excluded_transitions=result.excluded_transitions,
+            )
+        }
+        for cls in self.pairwise.classes:
+            self.assertNotIn(f"aap {cls}", aliases)
+        for token in self.pairwise.tokens:
+            self.assertIn(token, aliases)
+
+        reference = row_lower_bound_reference(
+            self.model,
+            GenerationConfig(length=4, excluded_vc=rules),
+        )
+        self.assertEqual(
+            reference["constraints"]["transitions"]["required"],
+            len(self.model.vowels) * len(self.model.classes) - 4,
+        )
+        self.assertEqual(
+            reference["constraints"]["transitions"]["row_lower_bound"],
+            (reference["constraints"]["transitions"]["required"] + 2) // 3,
+        )
+        self.assertEqual(reference["excluded_transition_pair_count"], 4)
 
 
 class SolverTests(unittest.TestCase):

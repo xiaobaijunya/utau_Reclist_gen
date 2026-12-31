@@ -95,7 +95,10 @@ def write_generation_outputs(
 
     end_cvr_as_cv = bool(result.report.get("end_cvr_as_cv", False))
     entries = build_oto_entries(
-        result.rows, model, end_cvr_as_cv=end_cvr_as_cv
+        result.rows,
+        model,
+        end_cvr_as_cv=end_cvr_as_cv,
+        excluded_transitions=result.excluded_transitions,
     )
     with oto_path.open("w", encoding="utf-8", newline="\n") as handle:
         for filename, alias, values in entries:

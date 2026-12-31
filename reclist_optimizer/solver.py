@@ -23,6 +23,10 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from .coverage import Coverage, scan_coverage
+from .exclusions import (
+    build_exclusion_report,
+    resolve_excluded_transitions,
+)
 from .presamp import PhonemeModel
 
 
@@ -35,6 +39,7 @@ class GenerationConfig:
     seed: int = 20261226
     order: str = "random"
     end_cvr_as_cv: bool = False
+    excluded_vc: tuple[str, ...] = ()
 
     def validate(self) -> None:
         if self.length < 3:
@@ -57,6 +62,7 @@ class GenerationResult:
     generated_row_count: int
     coverage: Coverage
     report: dict
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset()
 
 
 def read_base_reclist(path, model: PhonemeModel) -> list[list[str]]:
@@ -80,23 +86,42 @@ def read_base_reclist(path, model: PhonemeModel) -> list[list[str]]:
     return rows
 
 
-def _required_transitions(model: PhonemeModel) -> set[tuple[str, str]]:
-    return {(vowel, group) for vowel in model.vowels for group in model.classes}
+def _required_transitions(
+    model: PhonemeModel,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
+) -> set[tuple[str, str]]:
+    return {
+        (vowel, group)
+        for vowel in model.vowels
+        for group in model.classes
+        if (vowel, group) not in excluded_transitions
+    }
 
 
-def _missing_components(model: PhonemeModel, coverage: Coverage):
+def _missing_components(
+    model: PhonemeModel,
+    coverage: Coverage,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
+):
     plain = set(model.tokens) - coverage.plain_cv
-    transitions = _required_transitions(model) - coverage.transitions
+    transitions = (
+        _required_transitions(model, excluded_transitions) - coverage.transitions
+    )
     start_c = [group for group in model.actual_groups if group not in coverage.start_c]
     start_pure = [token for token in model.pure_tokens if token not in coverage.start_cv]
     vr = set(model.vowels) - coverage.vr
     return plain, transitions, start_c, start_pure, vr
 
 
-def _core_is_complete(model: PhonemeModel, coverage: Coverage) -> bool:
+def _core_is_complete(
+    model: PhonemeModel,
+    coverage: Coverage,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
+) -> bool:
     return (
         len(coverage.plain_cv) == len(model.tokens)
-        and coverage.transitions >= _required_transitions(model)
+        and coverage.transitions
+        >= _required_transitions(model, excluded_transitions)
         and set(model.actual_groups) <= coverage.start_c
         and set(model.pure_tokens) <= coverage.start_cv
         and set(model.vowels) <= coverage.vr
@@ -104,7 +129,9 @@ def _core_is_complete(model: PhonemeModel, coverage: Coverage) -> bool:
 
 
 def row_lower_bound_reference(
-    model: PhonemeModel, config: GenerationConfig
+    model: PhonemeModel,
+    config: GenerationConfig,
+    excluded_transitions: frozenset[tuple[str, str]] | None = None,
 ) -> dict:
     """Return a counting lower bound for rows without base-table input.
 
@@ -117,6 +144,10 @@ def row_lower_bound_reference(
     """
 
     config.validate()
+    if excluded_transitions is None:
+        excluded_transitions = resolve_excluded_transitions(
+            model, config.excluded_vc
+        )
     length = config.length
     pure = set(model.pure_tokens)
     actual_groups = set(model.actual_groups)
@@ -165,6 +196,12 @@ def row_lower_bound_reference(
             "capacity_per_row": capacity,
             "row_lower_bound": (required + capacity - 1) // capacity,
         }
+    required_transitions = len(_required_transitions(model, excluded_transitions))
+    transition_constraint = constraints["transitions"]
+    transition_constraint["required"] = required_transitions
+    transition_constraint["row_lower_bound"] = (
+        required_transitions + transition_constraint["capacity_per_row"] - 1
+    ) // transition_constraint["capacity_per_row"]
     return {
         "rows_lower_bound": max(
             item["row_lower_bound"] for item in constraints.values()
@@ -172,6 +209,7 @@ def row_lower_bound_reference(
         "is_exact_optimum": False,
         "scope": scope,
         "allows_explicit_r": optional_boundaries,
+        "excluded_transition_pair_count": len(excluded_transitions),
         "constraints": constraints,
     }
 
@@ -229,6 +267,7 @@ def _greedy_attempt(
     config: GenerationConfig,
     initial: Coverage,
     seed: int,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[list[list[str]], bool, int]:
     """Build new rows from an existing coverage state.
 
@@ -246,7 +285,9 @@ def _greedy_attempt(
     tokens = list(model.tokens)
     tokens_by_vowel = {v: [t for t in tokens if token_vowel[t] == v] for v in model.vowels}
 
-    remaining_edges = _required_transitions(model) - initial.transitions
+    remaining_edges = (
+        _required_transitions(model, excluded_transitions) - initial.transitions
+    )
     # Insert vowels in presamp order up front.  Later tie-breaking uses this
     # order, so keeping it independent of set/hash iteration makes the seed
     # reproducible across Python processes.
@@ -362,13 +403,21 @@ def _complete_core_fallback(
     rows: list[list[str]],
     length: int,
     end_cvr_as_cv: bool = False,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
 ) -> None:
     """Guaranteed, intentionally simple completion used only if heuristics fail."""
 
     filler = model.tokens[0]
     while True:
-        coverage = scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
-        plain, transitions, start_c, start_pure, vr = _missing_components(model, coverage)
+        coverage = scan_coverage(
+            rows,
+            model,
+            end_cvr_as_cv=end_cvr_as_cv,
+            excluded_transitions=excluded_transitions,
+        )
+        plain, transitions, start_c, start_pure, vr = _missing_components(
+            model, coverage, excluded_transitions
+        )
         if not (plain or transitions or start_c or start_pure or vr):
             return
         if transitions:
@@ -399,12 +448,18 @@ def _append_boundary_rows(
     cover_start: bool,
     cover_end: bool,
     end_cvr_as_cv: bool = False,
+    excluded_transitions: frozenset[tuple[str, str]] = frozenset(),
 ) -> None:
     if not (cover_start or cover_end):
         return
     end_targets = [t for t in model.tokens if t not in set(model.pure_tokens)]
     while True:
-        coverage = scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
+        coverage = scan_coverage(
+            rows,
+            model,
+            end_cvr_as_cv=end_cvr_as_cv,
+            excluded_transitions=excluded_transitions,
+        )
         missing_start = (
             [t for t in model.tokens if t not in coverage.start_cv] if cover_start else []
         )
@@ -451,21 +506,28 @@ def generate_reclist(
     config = config or GenerationConfig()
     config.validate()
     end_cvr_as_cv = config.end_cvr_as_cv
+    excluded_transitions = resolve_excluded_transitions(model, config.excluded_vc)
     base = [list(row) for row in (base_rows or [])]
     for index, row in enumerate(base, 1):
         if not row or row[0] == "R" or row[-1] == "R":
             raise ValueError(f"基础行第 {index} 行不能为空，也不能以 R 开头或结尾。")
     # Validate and count base rows even when the solver adds no rows.
     base_coverage = scan_coverage(
-        base, model, end_cvr_as_cv=end_cvr_as_cv
+        base,
+        model,
+        end_cvr_as_cv=end_cvr_as_cv,
+        excluded_transitions=excluded_transitions,
     )
     base_row_count = len(base)
     rows = list(base)
 
-    if not _core_is_complete(model, base_coverage):
+    if not _core_is_complete(model, base_coverage, excluded_transitions):
         prefix_rows = _ordered_prefix_rows(model, config, base_coverage)
         prefix_coverage = scan_coverage(
-            base + prefix_rows, model, end_cvr_as_cv=end_cvr_as_cv
+            base + prefix_rows,
+            model,
+            end_cvr_as_cv=end_cvr_as_cv,
+            excluded_transitions=excluded_transitions,
         )
         best_rows: list[list[str]] | None = None
         for attempt in range(config.restarts):
@@ -474,6 +536,7 @@ def generate_reclist(
                 config,
                 prefix_coverage,
                 config.seed + attempt * 1_000_003,
+                excluded_transitions,
             )
             candidate = prefix_rows + extra
             if complete and (best_rows is None or len(candidate) < len(best_rows)):
@@ -481,17 +544,32 @@ def generate_reclist(
         if best_rows is None:
             rows.extend(prefix_rows)
             _complete_core_fallback(
-                model, rows, config.length, end_cvr_as_cv=end_cvr_as_cv
+                model,
+                rows,
+                config.length,
+                end_cvr_as_cv=end_cvr_as_cv,
+                excluded_transitions=excluded_transitions,
             )
         else:
             rows.extend(best_rows)
         # Safety net: verifies the actual UTAU alias rules rather than only
         # trusting the planner's incremental counters.
         if not _core_is_complete(
-            model, scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
+            model,
+            scan_coverage(
+                rows,
+                model,
+                end_cvr_as_cv=end_cvr_as_cv,
+                excluded_transitions=excluded_transitions,
+            ),
+            excluded_transitions,
         ):
             _complete_core_fallback(
-                model, rows, config.length, end_cvr_as_cv=end_cvr_as_cv
+                model,
+                rows,
+                config.length,
+                end_cvr_as_cv=end_cvr_as_cv,
+                excluded_transitions=excluded_transitions,
             )
     else:
         # Base rows already cover core; only optional boundary passes may run.
@@ -505,9 +583,15 @@ def generate_reclist(
         config.cover_start_cv,
         config.cover_end_cv,
         end_cvr_as_cv=end_cvr_as_cv,
+        excluded_transitions=excluded_transitions,
     )
-    coverage = scan_coverage(rows, model, end_cvr_as_cv=end_cvr_as_cv)
-    if not _core_is_complete(model, coverage):
+    coverage = scan_coverage(
+        rows,
+        model,
+        end_cvr_as_cv=end_cvr_as_cv,
+        excluded_transitions=excluded_transitions,
+    )
+    if not _core_is_complete(model, coverage, excluded_transitions):
         raise AssertionError("内部错误：最终核心覆盖仍未满足，请保留输入文件并反馈。")
     if config.cover_start_cv and not (set(model.tokens) <= coverage.start_cv):
         raise AssertionError("内部错误：-CV 完整覆盖未满足。")
@@ -519,7 +603,9 @@ def generate_reclist(
         raise AssertionError("内部错误：结尾 CVR 当 CV 时不应再生成 CV_R。")
 
     mathematical_reference = (
-        row_lower_bound_reference(model, config) if base_row_count == 0 else None
+        row_lower_bound_reference(model, config, excluded_transitions)
+        if base_row_count == 0
+        else None
     )
     report = {
         "length": config.length,
@@ -544,6 +630,9 @@ def generate_reclist(
         "classes": len(model.classes),
         "actual_consonants": len(model.actual_groups),
         "transition_classes": list(model.classes),
+        "excluded_vc": build_exclusion_report(
+            model, config.excluded_vc, excluded_transitions, rows
+        ),
         "coverage": {
             "start_cv": len(coverage.start_cv),
             "plain_cv": len(coverage.plain_cv),
@@ -559,7 +648,10 @@ def generate_reclist(
             "plain_cv": len(model.tokens),
             "start_c": len(model.actual_groups),
             "pure_starts": len(model.pure_tokens),
-            "transitions_vc_vv": len(model.vowels) * len(model.classes),
+            "transitions_vc_vv": len(
+                _required_transitions(model, excluded_transitions)
+            ),
+            "transitions_before_exclusion": len(model.vowels) * len(model.classes),
             "vr": len(model.vowels),
             "start_cv_total": len(model.tokens) if config.cover_start_cv else len(model.pure_tokens),
             "optional_start_cv": (
@@ -580,4 +672,5 @@ def generate_reclist(
         generated_row_count=len(rows) - base_row_count,
         coverage=coverage,
         report=report,
+        excluded_transitions=excluded_transitions,
     )
